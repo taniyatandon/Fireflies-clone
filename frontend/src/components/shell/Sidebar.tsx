@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { useSyncExternalStore } from "react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +24,8 @@ import { Separator } from "@/components/ui/separator";
 import { useChannelsQuery, useMeQuery } from "@/hooks/use-meta";
 import { getInitials } from "@/lib/time";
 import { cn } from "cn";
+
+const emptySubscribe = () => () => {};
 
 export function BrandMark() {
   return (
@@ -67,6 +70,11 @@ export function Sidebar({
 }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const isHydrated = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
   const { data: channels = [] } = useChannelsQuery();
   const { data: user } = useMeQuery();
 
@@ -82,10 +90,14 @@ export function Sidebar({
         : "text-muted-foreground hover:bg-muted hover:text-sidebar-foreground",
     );
 
-  const visibleChannels = channels.filter((ch) => ch.slug !== "uploads");
-  const userName = user?.name ?? "Alex Morgan";
-  const userTitle = user?.job_title ?? "Product Lead";
-  const userColor = user?.avatar_color ?? "#6E49F2";
+  // Guard async QueryClient cache populated by sibling components before this Suspense boundary hydrates.
+  const visibleChannels = isHydrated
+    ? channels.filter((ch) => ch.slug !== "uploads")
+    : [];
+  const activeUser = isHydrated ? user : undefined;
+  const userName = activeUser?.name ?? "Alex Morgan";
+  const userTitle = activeUser?.job_title ?? "Product Lead";
+  const userColor = activeUser?.avatar_color ?? "#6E49F2";
 
   return (
     <div className="flex h-full flex-col bg-sidebar px-3 py-3.5 text-sidebar-foreground">

@@ -26,6 +26,7 @@ export function SummaryPane({
   const [copied, setCopied] = useState(false);
 
   const isExtractive = meeting.summary.source === "extractive";
+  const canRegenerate = meeting.summary.source !== "curated";
 
   const handleCopySummary = async () => {
     const lines = [
@@ -63,7 +64,7 @@ export function SummaryPane({
   const handleRegenerate = async () => {
     try {
       await regenerateMutation.mutateAsync();
-      toast.success("Extractive notes regenerated from transcript.");
+      toast.success("Meeting notes regenerated.");
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Failed to regenerate notes.",
@@ -87,7 +88,7 @@ export function SummaryPane({
         </div>
 
         <div className="flex items-center gap-1.5">
-          {isExtractive && (
+          {canRegenerate && (
             <Button
               type="button"
               variant="outline"
@@ -158,7 +159,7 @@ export function SummaryPane({
             <FileText className="h-3.5 w-3.5" />
             Notes
           </h2>
-          <p className="rounded-lg border border-border bg-muted/60 p-3 text-sm leading-relaxed text-foreground">
+          <p className="whitespace-pre-line rounded-lg border border-border bg-muted/60 p-3 text-sm leading-relaxed text-foreground">
             {meeting.summary.notes}
           </p>
         </section>

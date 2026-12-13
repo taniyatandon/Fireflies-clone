@@ -20,14 +20,27 @@ _VTT_TAG_RE = re.compile(r"</?[^>]+>")
 _LEADING_TS_RE = re.compile(
     r"^\s*[\[\(]?((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)[\]\)]?\s*(?:[-–—]\s*)?(.*)$"
 )
-_SPEAKER_PREFIX_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9 .,'_-]{0,60}?)\s*:\s+(.+)$")
+_SRT_TIMING_RE = re.compile(
+    r"^\s*((?:\d{1,3}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d{1,3}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)(?:\s+.*)?$"
+)
+_ROLE_TAG_RE = re.compile(
+    r"\s*\((?:host|guest|organizer|moderator|facilitator|speaker|presenter|interviewer|candidate|attendee|participant|co-host|cohost)\)\s*$",
+    re.IGNORECASE,
+)
+_ROLE_TAG_GROUP = (
+    r"(?:\s*\((?i:host|guest|organizer|moderator|facilitator|speaker|presenter|"
+    r"interviewer|candidate|attendee|participant|co-host|cohost)\))?"
+)
+_SPEAKER_PREFIX_RE = re.compile(
+    rf"^\s*([A-Za-z0-9][A-Za-z0-9 .,'_-]{{0,60}}?{_ROLE_TAG_GROUP})\s*:\s+(.+)$"
+)
 _SPEAKER_WITH_TS_RE = re.compile(
-    r"^\s*([A-Za-z0-9][A-Za-z0-9 .,'_-]{0,60}?)\s*[\[\(]((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)[\]\)]\s*:\s*(.+)$"
+    rf"^\s*([A-Za-z0-9][A-Za-z0-9 .,'_-]{{0,60}}?{_ROLE_TAG_GROUP})\s*[\[\(]((?:\d{{1,2}}:)?\d{{1,2}}:\d{{2}}(?:[.,]\d{{1,3}})?)[ \]\)]\s*:\s*(.+)$".replace("[ \\]\\)]", "[\\]\\)]")
 )
 
 
 _METADATA_LINE_RE = re.compile(
-    r"^\s*(Date|Time|Title|Meeting|Host|Organizer|Participants|Attendees|Location|Agenda|Topic|Topics|Duration|Channel|Source)\s*:\s*(.*)$",
+    r"^\s*(Meeting\s+Title|Meeting\s+Date|Meeting\s+Time|Meeting\s+Host|Meeting\s+Participants|Date|Time|Title|Meeting|Host|Organizer|Participants|Attendees|Location|Agenda|Topic|Topics|Duration|Channel|Source)\s*:\s*(.*)$",
     re.IGNORECASE,
 )
 _HEADING_PREFIX_RE = re.compile(r"^\s*#{1,6}\s+(.+)$")
@@ -38,11 +51,52 @@ _TITLE_MINOR_WORDS = {
 }
 _IGNORED_VALUE_TOKENS = {"unknown", "none", "n/a", "na", "tbd", "unassigned", ""}
 NON_PARTICIPANT_LABELS = {
-    "date", "time", "title", "meeting", "host", "organizer", "participant",
-    "participants", "attendee", "attendees", "location", "agenda", "topic",
-    "topics", "duration", "channel", "source", "guest", "speaker", "moderator",
-    "facilitator", "unknown", "none", "n/a", "na", "tbd", "unassigned",
+    "date", "time", "title", "meeting", "meeting title", "meeting date",
+    "meeting time", "meeting host", "meeting participants", "host", "organizer",
+    "participant", "participants", "attendee", "attendees", "location", "agenda",
+    "topic", "topics", "duration", "channel", "source", "guest", "speaker",
+    "moderator", "facilitator", "unknown", "none", "n/a", "na", "tbd", "unassigned",
 }
+_NON_SPEAKER_SINGLE_WORDS = {
+    "agreed", "alright", "anyway", "approved", "blocked", "bye", "cheers",
+    "completed", "confirmed", "congrats", "continued", "correct", "definitely",
+    "done", "everyone", "exactly", "false", "finally", "fine", "goodbye",
+    "great", "hello", "here", "hey", "hi", "intro", "introduction", "later",
+    "maybe", "morning", "afternoon", "evening", "next", "no", "none", "nope",
+    "noted", "now", "ok", "okay", "pending", "please", "question", "questions",
+    "ready", "rejected", "right", "sorry", "soon", "started", "status", "sure",
+    "team", "tentative", "thank", "thanks", "there", "true", "unassigned",
+    "unknown", "unresolved", "welcome", "well", "yeah", "yep", "yes",
+}
+_TITLE_OR_SECTION_WORDS = {
+    "action", "actions", "agenda", "annual", "appendix", "assessment", "budget",
+    "business", "call", "chapter", "chapters", "checklist", "closing", "customer",
+    "daily", "dashboard", "database", "date", "dates", "demo", "deployment",
+    "details", "discussion", "discussions", "draft", "engineering", "experience",
+    "feature", "feedback", "finding", "findings", "follow", "followup", "general",
+    "goals", "highlights", "improvement", "improvements", "integration",
+    "interview", "interviews", "issue", "issues", "item", "items", "key",
+    "kickoff", "launch", "marketing", "meeting", "meetings", "migration",
+    "minutes", "monthly", "note", "notes", "onboarding", "overview", "part",
+    "parts", "performance", "phase", "plan", "planning", "plans", "platform",
+    "point", "points", "product", "progress", "project", "quarterly", "recap",
+    "readiness", "release", "report", "reports", "retrospective", "review",
+    "reviews", "risk", "risks", "roadmap", "sales", "schedule", "section",
+    "session", "sprint", "standup", "step", "steps", "strategy", "summary",
+    "summaries", "support", "sync", "takeaway", "takeaways", "task", "tasks",
+    "timeline", "topic", "topics", "transcript", "update", "updates", "weekly",
+    "workflow", "workshop",
+    "january", "february", "march", "april", "may", "june", "july", "august",
+    "september", "october", "november", "december",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+}
+_NON_SPEAKER_PHRASES = {
+    "good morning", "good afternoon", "good evening", "thank you", "sounds good",
+    "welcome everyone", "meeting adjourned", "next steps", "action items",
+    "key points", "key takeaways",
+}
+_HONORIFIC_WORDS = {"dr.", "mr.", "mrs.", "ms.", "prof."}
+_NAME_PARTICLES = {"de", "del", "la", "van", "von", "da", "dos"}
 _NAME_SUBWORD_SPLIT_RE = re.compile(r"([-'])")
 
 
@@ -205,6 +259,12 @@ def _parse_plaintext_timestamp(raw: str) -> int | None:
     return ((hours * 3600) + (minutes * 60) + seconds) * 1000 + millis
 
 
+def _clean_speaker_label(raw: str) -> str:
+    collapsed = " ".join(raw.strip().split())
+    stripped = _ROLE_TAG_RE.sub("", collapsed).strip()
+    return stripped or "Speaker"
+
+
 def _extract_speaker_and_text(raw_text: str) -> tuple[str, str]:
     text = raw_text.strip()
     if not text:
@@ -215,9 +275,49 @@ def _extract_speaker_and_text(raw_text: str) -> tuple[str, str]:
         candidate = match.group(1).strip()
         body = match.group(2).strip()
         if candidate.lower() not in {"http", "https"} and body:
-            return candidate, body
+            return _clean_speaker_label(candidate), body
 
     return "Speaker", text
+
+
+def _extract_standalone_speaker_name(raw: str) -> str | None:
+    """Return a cleaned speaker name only when a header line clearly represents a person, not prose or a title."""
+    collapsed = " ".join(raw.strip().split())
+    if not collapsed or len(collapsed) > 60:
+        return None
+    if collapsed.endswith((".", "?", "!", ",", ";", ":", "—", "–")):
+        return None
+
+    without_role = _ROLE_TAG_RE.sub("", collapsed).strip()
+    if not without_role or "(" in without_role or ")" in without_role:
+        return None
+    if any(ch.isdigit() for ch in without_role):
+        return None
+
+    lowered = without_role.lower()
+    if lowered in NON_PARTICIPANT_LABELS or lowered in _NON_SPEAKER_SINGLE_WORDS or lowered in _NON_SPEAKER_PHRASES:
+        return None
+
+    words = without_role.split(" ")
+    if not (1 <= len(words) <= 4):
+        return None
+
+    if len(words) == 1 and words[0].lower() in _TITLE_OR_SECTION_WORDS:
+        return None
+    if len(words) >= 2 and any(w.strip(".'’-").lower() in _TITLE_OR_SECTION_WORDS for w in words):
+        return None
+
+    for idx, word in enumerate(words):
+        if idx == 0 and len(words) >= 2 and word.lower() in _HONORIFIC_WORDS:
+            continue
+        if 0 < idx < len(words) - 1 and len(words) >= 3 and word.lower() in _NAME_PARTICLES:
+            continue
+        if not re.match(r"^[A-Z][A-Za-z'’.-]*$", word):
+            return None
+        if len(word) >= 4 and word.isupper():
+            return None
+
+    return without_role
 
 
 def _is_finite_number(value: object) -> bool:
@@ -266,7 +366,7 @@ def _parse_json_cues(raw_text: str) -> list[tuple[str, int, int, str]]:
             raise TranscriptValidationError(f"Cue {idx} has an invalid time range.")
 
         raw_speaker = item.get("speaker") or item.get("speaker_label") or item.get("name")
-        speaker = raw_speaker.strip() if isinstance(raw_speaker, str) and raw_speaker.strip() else "Speaker"
+        speaker = _clean_speaker_label(raw_speaker) if isinstance(raw_speaker, str) and raw_speaker.strip() else "Speaker"
         cues.append((speaker, start_ms, end_ms, text_val.strip()))
 
     return cues
@@ -311,17 +411,28 @@ def _parse_vtt_cues(raw_text: str) -> list[tuple[str, int, int, str]]:
         if end_ms <= start_ms:
             raise TranscriptValidationError(f"Cue {cue_counter} ends before it starts.")
 
-        raw_cue_text = " ".join(line.strip() for line in block_lines[timing_idx + 1 :]).strip()
-        if not raw_cue_text:
+        cue_lines = [line.strip() for line in block_lines[timing_idx + 1 :] if line.strip()]
+        if not cue_lines:
             continue
 
+        raw_cue_text = " ".join(cue_lines).strip()
         voice_match = _VTT_VOICE_RE.match(raw_cue_text)
         if voice_match:
-            speaker = voice_match.group(1).strip() or "Speaker"
+            speaker = _clean_speaker_label(voice_match.group(1))
             text = _VTT_TAG_RE.sub("", voice_match.group(2)).strip()
         else:
-            stripped_tags = _VTT_TAG_RE.sub("", raw_cue_text).strip()
-            speaker, text = _extract_speaker_and_text(stripped_tags)
+            first_plain = _VTT_TAG_RE.sub("", cue_lines[0]).strip()
+            standalone_spk = (
+                _extract_standalone_speaker_name(first_plain)
+                if len(cue_lines) >= 2 and ":" not in first_plain
+                else None
+            )
+            if standalone_spk and _extract_standalone_speaker_name(_VTT_TAG_RE.sub("", cue_lines[1]).strip()) is None:
+                speaker = standalone_spk
+                text = " ".join(_VTT_TAG_RE.sub("", line).strip() for line in cue_lines[1:]).strip()
+            else:
+                stripped_tags = _VTT_TAG_RE.sub("", raw_cue_text).strip()
+                speaker, text = _extract_speaker_and_text(stripped_tags)
 
         if text:
             cues.append((speaker, start_ms, end_ms, text))
@@ -374,21 +485,81 @@ def _is_standalone_title_line(line: str, *, meeting_title: str | None = None) ->
     return capitalized_count >= 2
 
 
-def _is_dialogue_line(line: str, *, meeting_title: str | None = None) -> bool:
-    """Return True when a plaintext line carries an explicit speaker or timestamp cue."""
+def _parse_srt_timing_line(line: str) -> tuple[int, int] | None:
+    match = _SRT_TIMING_RE.match(line)
+    if not match:
+        return None
+    start_ms = _parse_plaintext_timestamp(match.group(1))
+    end_ms = _parse_plaintext_timestamp(match.group(2))
+    if start_ms is None or end_ms is None or end_ms <= start_ms:
+        return None
+    return start_ms, end_ms
+
+
+def _is_explicit_cue_line(line: str, *, meeting_title: str | None = None) -> bool:
+    if not line or _METADATA_LINE_RE.match(line) or _HEADING_PREFIX_RE.match(line) or _UNDERLINE_RE.match(line):
+        return True
+    norm_meeting = _normalize_title_text(meeting_title)
+    if norm_meeting and _normalize_title_text(line) == norm_meeting:
+        return True
+    if _parse_srt_timing_line(line) is not None:
+        return True
+    speaker_ts = _SPEAKER_WITH_TS_RE.match(line)
+    if speaker_ts and _parse_plaintext_timestamp(speaker_ts.group(2)) is not None:
+        return True
+    ts_match = _LEADING_TS_RE.match(line)
+    if ts_match and _parse_plaintext_timestamp(ts_match.group(1)) is not None:
+        return True
+    speaker_match = _SPEAKER_PREFIX_RE.match(line)
+    if speaker_match:
+        candidate = speaker_match.group(1).strip()
+        body = speaker_match.group(2).strip()
+        if candidate.lower() not in {"http", "https"} and body:
+            return True
+    return False
+
+
+def _has_following_unlabeled_dialogue(
+    raw_lines: list[str],
+    idx: int,
+    *,
+    meeting_title: str | None = None,
+) -> bool:
+    if idx + 1 >= len(raw_lines):
+        return False
+    nxt = raw_lines[idx + 1]
+    if _is_explicit_cue_line(nxt, meeting_title=meeting_title):
+        return False
+    if _extract_standalone_speaker_name(nxt) is not None:
+        return False
+    return True
+
+
+def _is_dialogue_line(
+    raw_lines: list[str],
+    idx: int,
+    *,
+    meeting_title: str | None = None,
+) -> bool:
+    """Return True when a plaintext line carries an explicit speaker, timestamp, or standalone speaker block."""
+    line = raw_lines[idx]
     if not line or _METADATA_LINE_RE.match(line) or _HEADING_PREFIX_RE.match(line) or _UNDERLINE_RE.match(line):
         return False
     norm_meeting = _normalize_title_text(meeting_title)
     if norm_meeting and _normalize_title_text(line) == norm_meeting:
         return False
 
+    if _parse_srt_timing_line(line) is not None:
+        return True
+
     speaker_ts = _SPEAKER_WITH_TS_RE.match(line)
     if speaker_ts and _parse_plaintext_timestamp(speaker_ts.group(2)) is not None:
         return True
 
     ts_match = _LEADING_TS_RE.match(line)
-    if ts_match and _parse_plaintext_timestamp(ts_match.group(1)) is not None and ts_match.group(2).strip():
-        return True
+    if ts_match and _parse_plaintext_timestamp(ts_match.group(1)) is not None:
+        if ts_match.group(2).strip() or idx + 1 < len(raw_lines):
+            return True
 
     speaker_match = _SPEAKER_PREFIX_RE.match(line)
     if speaker_match:
@@ -396,6 +567,11 @@ def _is_dialogue_line(line: str, *, meeting_title: str | None = None) -> bool:
         body = speaker_match.group(2).strip()
         if candidate.lower() not in {"http", "https"} and body:
             return True
+
+    if _extract_standalone_speaker_name(line) is not None and _has_following_unlabeled_dialogue(
+        raw_lines, idx, meeting_title=meeting_title
+    ):
+        return True
 
     return False
 
@@ -406,8 +582,14 @@ def _parse_plaintext_cues(raw_text: str, *, meeting_title: str | None = None) ->
     if not raw_lines:
         raise TranscriptValidationError("Transcript is empty.")
 
+    has_srt_timings = any(_parse_srt_timing_line(line) is not None for line in raw_lines)
+    if has_srt_timings and raw_lines[0].upper().startswith("WEBVTT"):
+        raw_lines = raw_lines[1:]
+        if not raw_lines:
+            raise TranscriptValidationError("Transcript is empty.")
+
     first_dialogue_idx = next(
-        (idx for idx, line in enumerate(raw_lines) if _is_dialogue_line(line, meeting_title=meeting_title)),
+        (idx for idx in range(len(raw_lines)) if _is_dialogue_line(raw_lines, idx, meeting_title=meeting_title)),
         None,
     )
     if first_dialogue_idx is None:
@@ -421,11 +603,14 @@ def _parse_plaintext_cues(raw_text: str, *, meeting_title: str | None = None) ->
         if _METADATA_LINE_RE.match(line) or _HEADING_PREFIX_RE.match(line) or _UNDERLINE_RE.match(line):
             last_header_meta_idx = idx
 
-    parsed_entries: list[tuple[str, int | None, str]] = []
+    parsed_entries: list[tuple[str, int | None, int | None, str]] = []
     structured_count = 0
+    pending_timing: tuple[int, int | None] | None = None
 
     for idx, line in enumerate(raw_lines):
         if _METADATA_LINE_RE.match(line) or _HEADING_PREFIX_RE.match(line) or _UNDERLINE_RE.match(line):
+            continue
+        if has_srt_timings and line.isdigit() and idx + 1 < len(raw_lines) and _parse_srt_timing_line(raw_lines[idx + 1]) is not None:
             continue
 
         if idx < first_dialogue_idx:
@@ -433,27 +618,63 @@ def _parse_plaintext_cues(raw_text: str, *, meeting_title: str | None = None) ->
                 continue
             if _is_standalone_title_line(line, meeting_title=meeting_title):
                 continue
-            parsed_entries.append(("Speaker", None, line))
+            parsed_entries.append(("Speaker", None, None, line))
+            continue
+
+        srt_timing = _parse_srt_timing_line(line)
+        if srt_timing is not None:
+            pending_timing = srt_timing
             continue
 
         speaker_ts_match = _SPEAKER_WITH_TS_RE.match(line)
         if speaker_ts_match:
             ts_ms = _parse_plaintext_timestamp(speaker_ts_match.group(2))
             if ts_ms is not None:
+                pending_timing = None
                 structured_count += 1
                 parsed_entries.append(
-                    (speaker_ts_match.group(1).strip(), ts_ms, speaker_ts_match.group(3).strip())
+                    (_clean_speaker_label(speaker_ts_match.group(1)), ts_ms, None, speaker_ts_match.group(3).strip())
                 )
                 continue
 
         ts_match = _LEADING_TS_RE.match(line)
         if ts_match:
             ts_ms = _parse_plaintext_timestamp(ts_match.group(1))
-            if ts_ms is not None and ts_match.group(2).strip():
-                speaker, body = _extract_speaker_and_text(ts_match.group(2))
+            if ts_ms is not None:
+                rest = ts_match.group(2).strip()
+                if not rest:
+                    pending_timing = (ts_ms, None)
+                    continue
+
+                pending_timing = None
+                speaker, body = _extract_speaker_and_text(rest)
+                if speaker != "Speaker":
+                    structured_count += 1
+                    parsed_entries.append((speaker, ts_ms, None, body))
+                    continue
+
+                standalone_spk = _extract_standalone_speaker_name(rest)
+                if standalone_spk is not None and _has_following_unlabeled_dialogue(
+                    raw_lines, idx, meeting_title=meeting_title
+                ):
+                    structured_count += 1
+                    parsed_entries.append((standalone_spk, ts_ms, None, ""))
+                    continue
+
                 if body:
                     structured_count += 1
-                    parsed_entries.append((speaker, ts_ms, body))
+                    parsed_entries.append(("Speaker", ts_ms, None, body))
+                    continue
+
+        if pending_timing is not None:
+            p_start, p_end = pending_timing
+            voice_match = _VTT_VOICE_RE.match(line)
+            if voice_match:
+                voice_body = _VTT_TAG_RE.sub("", voice_match.group(2)).strip()
+                if voice_body:
+                    pending_timing = None
+                    structured_count += 1
+                    parsed_entries.append((_clean_speaker_label(voice_match.group(1)), p_start, p_end, voice_body))
                     continue
 
         speaker_match = _SPEAKER_PREFIX_RE.match(line)
@@ -463,36 +684,59 @@ def _parse_plaintext_cues(raw_text: str, *, meeting_title: str | None = None) ->
             if _METADATA_LINE_RE.match(line):
                 continue
             if candidate.lower() not in {"http", "https"} and body:
+                p_start, p_end = pending_timing if pending_timing is not None else (None, None)
+                pending_timing = None
                 structured_count += 1
-                parsed_entries.append((candidate, None, body))
+                parsed_entries.append((_clean_speaker_label(candidate), p_start, p_end, body))
                 continue
 
-        if parsed_entries:
-            prev_speaker, prev_ts, prev_text = parsed_entries[-1]
-            parsed_entries[-1] = (prev_speaker, prev_ts, f"{prev_text} {line}")
-        else:
-            parsed_entries.append(("Speaker", None, line))
+        standalone_spk = _extract_standalone_speaker_name(line)
+        if standalone_spk is not None and _has_following_unlabeled_dialogue(
+            raw_lines, idx, meeting_title=meeting_title
+        ):
+            p_start, p_end = pending_timing if pending_timing is not None else (None, None)
+            pending_timing = None
+            structured_count += 1
+            parsed_entries.append((standalone_spk, p_start, p_end, ""))
+            continue
 
+        if pending_timing is not None:
+            p_start, p_end = pending_timing
+            pending_timing = None
+            structured_count += 1
+            parsed_entries.append(("Speaker", p_start, p_end, _VTT_TAG_RE.sub("", line).strip()))
+            continue
+
+        if parsed_entries:
+            prev_speaker, prev_ts, prev_end, prev_text = parsed_entries[-1]
+            joined = f"{prev_text} {line}".strip() if prev_text else line
+            parsed_entries[-1] = (prev_speaker, prev_ts, prev_end, joined)
+        else:
+            parsed_entries.append(("Speaker", None, None, line))
+
+    parsed_entries = [(s, st, en, t) for s, st, en, t in parsed_entries if t.strip()]
     if structured_count == 0 or not parsed_entries:
         raise TranscriptValidationError("Transcript is empty.")
 
-    has_any_timestamp = any(ts is not None for _, ts, _ in parsed_entries)
+    has_any_timestamp = any(ts is not None for _, ts, _, _ in parsed_entries)
     cues: list[tuple[str, int, int, str]] = []
 
     if not has_any_timestamp:
-        for idx, (speaker, _, text) in enumerate(parsed_entries):
+        for idx, (speaker, _, _, text) in enumerate(parsed_entries):
             start_ms = idx * 8000
             cues.append((speaker, start_ms, start_ms + 8000, text))
     else:
-        stamped_entries: list[tuple[str, int, str]] = []
+        stamped_entries: list[tuple[str, int, int | None, str]] = []
         last_ts = 0
-        for idx, (speaker, ts, text) in enumerate(parsed_entries):
+        for idx, (speaker, ts, explicit_end, text) in enumerate(parsed_entries):
             effective_ts = ts if ts is not None else (0 if idx == 0 else last_ts + 8000)
             last_ts = effective_ts
-            stamped_entries.append((speaker, effective_ts, text))
+            stamped_entries.append((speaker, effective_ts, explicit_end, text))
 
-        for idx, (speaker, start_ms, text) in enumerate(stamped_entries):
-            if idx + 1 < len(stamped_entries):
+        for idx, (speaker, start_ms, explicit_end, text) in enumerate(stamped_entries):
+            if explicit_end is not None and explicit_end > start_ms:
+                end_ms = explicit_end
+            elif idx + 1 < len(stamped_entries):
                 next_start = stamped_entries[idx + 1][1]
                 end_ms = next_start if next_start > start_ms else start_ms + 8000
             else:

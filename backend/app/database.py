@@ -56,6 +56,7 @@ _ACTION_ITEM_ADDITIVE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("commitment_status", "VARCHAR(24) NOT NULL DEFAULT 'confirmed'"),
     ("source_segment_id", "INTEGER REFERENCES transcript_segments(id) ON DELETE SET NULL"),
     ("source_start_ms", "INTEGER"),
+    ("is_user_edited", "BOOLEAN NOT NULL DEFAULT 0"),
 )
 
 
@@ -69,6 +70,23 @@ def _migrate_action_items_table(connection) -> None:
     for col_name, col_ddl in _ACTION_ITEM_ADDITIVE_COLUMNS:
         if col_name not in existing_cols:
             connection.execute(text(f"ALTER TABLE action_items ADD COLUMN {col_name} {col_ddl}"))
+
+
+_CHAPTER_ADDITIVE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("end_ms", "INTEGER"),
+)
+
+
+def _migrate_chapters_table(connection) -> None:
+    """Safely add optional chapter end_ms column to existing SQLite databases."""
+    rows = connection.execute(text("PRAGMA table_info(chapters)")).fetchall()
+    existing_cols = {row[1] for row in rows}
+    if not existing_cols:
+        return
+
+    for col_name, col_ddl in _CHAPTER_ADDITIVE_COLUMNS:
+        if col_name not in existing_cols:
+            connection.execute(text(f"ALTER TABLE chapters ADD COLUMN {col_name} {col_ddl}"))
 
 
 def _migrate_channels_table(connection) -> None:
@@ -94,6 +112,7 @@ def init_db(target_engine: Engine | None = None, db_path: Path | None = None) ->
 
     with active_engine.begin() as connection:
         _migrate_channels_table(connection)
+        _migrate_chapters_table(connection)
         _migrate_action_items_table(connection)
         connection.execute(text("SELECT 1"))
         connection.execute(text("CREATE TABLE IF NOT EXISTS _health_probe (id INTEGER PRIMARY KEY)"))

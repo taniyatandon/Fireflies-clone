@@ -5,9 +5,21 @@ from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.config import get_settings
 from app.database import build_engine, get_db, init_db
 from app.main import create_app
 from app.seed import seed_database
+
+
+@pytest.fixture(autouse=True)
+def _disable_live_llm_by_default(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
+    """Keep automated tests offline and deterministic unless a test explicitly enables or mocks LLM."""
+    monkeypatch.setenv("LLM_ENABLED", "false")
+    get_settings.cache_clear()
+    try:
+        yield
+    finally:
+        get_settings.cache_clear()
 
 
 @pytest.fixture()

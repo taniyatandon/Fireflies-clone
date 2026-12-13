@@ -43,6 +43,7 @@ class ChapterOut(BaseModel):
     id: int
     title: str
     start_ms: int
+    end_ms: int | None = None
     body: str
     position: int
 

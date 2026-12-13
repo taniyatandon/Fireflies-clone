@@ -38,7 +38,7 @@ export interface ChannelRef {
 
 export type MeetingSource = "notetaker" | "upload" | "desktop" | "extension";
 export type TranscriptFormat = "plaintext" | "vtt" | "json";
-export type SummarySource = "curated" | "extractive";
+export type SummarySource = "curated" | "extractive" | "llm";
 
 export interface ParticipantSummary {
   id: number;

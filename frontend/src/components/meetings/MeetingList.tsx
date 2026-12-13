@@ -2,7 +2,7 @@
 
 import { AlertCircle, CalendarX2, Plus, RefreshCw } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { DeleteMeetingDialog } from "@/components/meetings/DeleteMeetingDialog";
 import { DetailsDrawer } from "@/components/meetings/DetailsDrawer";
@@ -24,6 +24,8 @@ import { useChannelsQuery } from "@/hooks/use-meta";
 import { dedupeParticipantNames } from "@/lib/participants";
 import { getDateGroupLabel } from "@/lib/time";
 import type { MeetingListItem, MeetingsQueryParams } from "@/types/api";
+
+const emptySubscribe = () => () => {};
 
 export function MeetingList() {
   const router = useRouter();
@@ -73,6 +75,15 @@ export function MeetingList() {
   const { data: meetings = [], isLoading, isError, error, refetch } =
     useMeetingsQuery(queryParams);
   const { data: channels = [] } = useChannelsQuery();
+  const isHydrated = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+  const hydratedChannels = useMemo(
+    () => (isHydrated ? channels : []),
+    [isHydrated, channels]
+  );
 
   const [detailsMeeting, setDetailsMeeting] = useState<MeetingListItem | null>(
     null,
@@ -144,13 +155,13 @@ export function MeetingList() {
 
   const pageTitle = useMemo(() => {
     if (queryParams.channel) {
-      const ch = channels.find((c) => c.slug === queryParams.channel);
+      const ch = hydratedChannels.find((c) => c.slug === queryParams.channel);
       return ch ? `#${ch.name}` : `#${queryParams.channel}`;
     }
     if (queryParams.hosted === "me") return "My meetings";
     if (queryParams.hosted === "shared") return "Shared with me";
     return "All meetings";
-  }, [queryParams.channel, queryParams.hosted, channels]);
+  }, [queryParams.channel, queryParams.hosted, hydratedChannels]);
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
@@ -175,7 +186,7 @@ export function MeetingList() {
         onClearAll={clearAllFilters}
         participantOptions={participantOptions}
         topicOptions={topicOptions}
-        channels={channels}
+        channels={hydratedChannels}
       />
 
       {isLoading ? (

@@ -30,7 +30,9 @@ export async function fetchMeetingDetail(id: number): Promise<MeetingDetail> {
 export async function createMeeting(
   payload: MeetingCreatePayload,
 ): Promise<MeetingDetail> {
-  const { data } = await apiClient.post<MeetingDetail>("/meetings", payload);
+  const { data } = await apiClient.post<MeetingDetail>("/meetings", payload, {
+    timeout: 60000,
+  });
   return data;
 }
 
@@ -42,6 +44,7 @@ export async function uploadMeeting(formData: FormData): Promise<MeetingDetail> 
       headers: {
         "Content-Type": "multipart/form-data",
       },
+      timeout: 60000,
     },
   );
   return data;
@@ -68,6 +71,8 @@ export async function deleteMeeting(id: number): Promise<{ deleted: boolean; id:
 export async function regenerateMeetingNotes(id: number): Promise<MeetingDetail> {
   const { data } = await apiClient.post<MeetingDetail>(
     `/meetings/${id}/regenerate`,
+    undefined,
+    { timeout: 60000 },
   );
   return data;
 }

@@ -101,6 +101,7 @@ def create_action_item(db: Session, meeting_id: int, payload: ActionItemCreateIn
             commitment_status="confirmed",
             completed=False,
             completed_at=None,
+            is_user_edited=True,
             position=next_pos,
         )
         db.add(item)
@@ -165,6 +166,9 @@ def patch_action_item(db: Session, item_id: int, payload: ActionItemPatchIn) -> 
 
         if "position" in fields and payload.position is not None:
             item.position = payload.position
+
+        if fields:
+            item.is_user_edited = True
 
         db.commit()
     except HTTPException:

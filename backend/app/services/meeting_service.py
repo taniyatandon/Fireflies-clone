@@ -34,6 +34,7 @@ from app.schemas.meeting import (
 )
 from app.schemas.meta import ChannelRef, SearchHit, SearchSnippet
 from app.seed import DEFAULT_USER_EMAIL, ensure_default_user_and_channels
+from app.services.ai_insights_service import AIInsightsService, _action_similarity_tokens
 from app.services.exporter import export_meeting_markdown, export_meeting_text
 from app.services.notes_builder import build_extractive_notes
 from app.services.transcript_parser import (
@@ -171,6 +172,7 @@ def _to_detail(meeting: Meeting) -> MeetingDetail:
                 id=ch.id,
                 title=ch.title,
                 start_ms=ch.start_ms,
+                end_ms=ch.end_ms,
                 body=ch.body,
                 position=ch.position,
             )
@@ -453,52 +455,81 @@ def get_meeting_detail(db: Session, meeting_id: int) -> MeetingDetail:
     return _to_detail(meeting)
 
 
-def _persist_extractive_notes(db: Session, meeting: Meeting, *, replace_action_items: bool) -> None:
+def _persist_extractive_notes(
+    db: Session,
+    meeting: Meeting,
+    *,
+    replace_action_items: bool,
+    ai_service: AIInsightsService | None = None,
+) -> None:
     notes = build_extractive_notes(
         meeting.segments,
         participants=meeting.participants,
         meeting_started_at=meeting.started_at,
+    )
+    active_ai = ai_service or AIInsightsService()
+    summary_result = active_ai.generate_summary_and_key_points(
+        meeting.segments,
+        participants=meeting.participants,
+        meeting_title=meeting.title,
+        meeting_started_at=meeting.started_at,
+        fallback_notes=notes,
+    )
+    phase4_result = active_ai.generate_topics_chapters_and_notes(
+        meeting.segments,
+        participants=meeting.participants,
+        meeting_title=meeting.title,
+        meeting_started_at=meeting.started_at,
+        fallback_notes=notes,
     )
 
     if meeting.summary is None:
         db.add(
             Summary(
                 meeting_id=meeting.id,
-                overview=notes.overview,
-                notes=notes.notes,
-                source="extractive",
+                overview=summary_result.overview,
+                notes=phase4_result.notes,
+                source=summary_result.source,
                 template="general",
             )
         )
     else:
-        meeting.summary.overview = notes.overview
-        meeting.summary.notes = notes.notes
-        meeting.summary.source = "extractive"
+        meeting.summary.overview = summary_result.overview
+        meeting.summary.notes = phase4_result.notes
+        meeting.summary.source = summary_result.source
 
     db.execute(delete(SummaryPoint).where(SummaryPoint.meeting_id == meeting.id))
     db.execute(delete(Chapter).where(Chapter.meeting_id == meeting.id))
     db.execute(delete(Topic).where(Topic.meeting_id == meeting.id))
 
-    for pos, text_val in enumerate(notes.key_points):
+    for pos, text_val in enumerate(summary_result.key_points):
         db.add(SummaryPoint(meeting_id=meeting.id, text=text_val, position=pos))
 
-    for ch in notes.chapters:
+    for ch in phase4_result.chapters:
         db.add(
             Chapter(
                 meeting_id=meeting.id,
                 title=ch.title,
                 start_ms=ch.start_ms,
+                end_ms=ch.end_ms,
                 body=ch.body,
                 position=ch.position,
             )
         )
 
-    for pos, label in enumerate(notes.topics):
+    for pos, label in enumerate(phase4_result.topics):
         db.add(Topic(meeting_id=meeting.id, label=label, position=pos))
 
     if replace_action_items:
+        action_result = active_ai.generate_action_items(
+            meeting.segments,
+            participants=meeting.participants,
+            meeting_title=meeting.title,
+            meeting_started_at=meeting.started_at,
+            fallback_notes=notes,
+        )
         db.execute(delete(ActionItem).where(ActionItem.meeting_id == meeting.id))
-        for item in notes.action_items:
+        for item in action_result.items:
             db.add(
                 ActionItem(
                     meeting_id=meeting.id,
@@ -512,6 +543,7 @@ def _persist_extractive_notes(db: Session, meeting: Meeting, *, replace_action_i
                     source_segment_id=item.source_segment_id,
                     source_start_ms=item.source_start_ms,
                     completed=False,
+                    is_user_edited=False,
                     position=item.position,
                 )
             )
@@ -955,7 +987,83 @@ def delete_meeting(db: Session, meeting_id: int) -> DeleteResponse:
     return DeleteResponse(deleted=True, id=meeting_id)
 
 
-def regenerate_meeting_notes(db: Session, meeting_id: int) -> MeetingDetail:
+def _sync_regenerated_action_items(db: Session, meeting: Meeting, extracted_items) -> None:
+    """Replace only unedited open action items while preserving user-edited and completed tasks."""
+    preserved = sorted(
+        (item for item in meeting.action_items if item.is_user_edited or item.completed),
+        key=lambda i: (i.position, i.id),
+    )
+    replaceable_ids = [
+        item.id for item in meeting.action_items if not item.is_user_edited and not item.completed
+    ]
+    if replaceable_ids:
+        db.execute(delete(ActionItem).where(ActionItem.id.in_(replaceable_ids)))
+
+    preserved_texts: set[str] = set()
+    preserved_seg_ids: set[int] = set()
+    preserved_sigs: list[tuple[str | None, set[str]]] = []
+    for pos, existing in enumerate(preserved):
+        existing.position = pos
+        norm_txt = " ".join(existing.text.strip().lower().split())
+        preserved_texts.add(norm_txt)
+        if existing.source_segment_id is not None:
+            preserved_seg_ids.add(existing.source_segment_id)
+        owner = (
+            existing.assignee.name.strip().lower()
+            if existing.assignee is not None
+            else (existing.assignee_label.strip().lower() if existing.assignee_label else None)
+        )
+        preserved_sigs.append((owner, _action_similarity_tokens(existing.text)))
+
+    next_pos = len(preserved)
+    for item in extracted_items:
+        norm_txt = " ".join(item.text.strip().lower().split())
+        if norm_txt in preserved_texts:
+            continue
+        if item.source_segment_id is not None and item.source_segment_id in preserved_seg_ids:
+            continue
+
+        item_owner = item.assignee_label.strip().lower() if item.assignee_label else None
+        item_tokens = _action_similarity_tokens(item.text)
+        is_dup = False
+        if item_tokens:
+            for prev_owner, prev_tokens in preserved_sigs:
+                if prev_owner != item_owner or not prev_tokens:
+                    continue
+                union = len(item_tokens | prev_tokens)
+                overlap = len(item_tokens & prev_tokens)
+                if union > 0 and overlap / union >= 0.65:
+                    is_dup = True
+                    break
+        if is_dup:
+            continue
+
+        db.add(
+            ActionItem(
+                meeting_id=meeting.id,
+                assignee_id=item.assignee_id,
+                assignee_label=item.assignee_label,
+                text=item.text,
+                due_date=item.due_date,
+                due_date_text=item.due_date_text,
+                due_date_status=item.due_date_status,
+                commitment_status=item.commitment_status,
+                source_segment_id=item.source_segment_id,
+                source_start_ms=item.source_start_ms,
+                completed=False,
+                is_user_edited=False,
+                position=next_pos,
+            )
+        )
+        next_pos += 1
+
+
+def regenerate_meeting_notes(
+    db: Session,
+    meeting_id: int,
+    *,
+    ai_service: AIInsightsService | None = None,
+) -> MeetingDetail:
     meeting = _load_meeting_or_404(db, meeting_id)
     if meeting.summary is not None and meeting.summary.source == "curated":
         raise HTTPException(
@@ -964,7 +1072,90 @@ def regenerate_meeting_notes(db: Session, meeting_id: int) -> MeetingDetail:
         )
 
     try:
-        _persist_extractive_notes(db, meeting, replace_action_items=False)
+        # Run all AI generation and validation before mutating DB rows so failures cannot leave partial writes.
+        fallback_notes = build_extractive_notes(
+            meeting.segments,
+            participants=meeting.participants,
+            meeting_started_at=meeting.started_at,
+        )
+        active_ai = ai_service or AIInsightsService()
+        summary_result = active_ai.generate_summary_and_key_points(
+            meeting.segments,
+            participants=meeting.participants,
+            meeting_title=meeting.title,
+            meeting_started_at=meeting.started_at,
+            fallback_notes=fallback_notes,
+        )
+        phase4_result = active_ai.generate_topics_chapters_and_notes(
+            meeting.segments,
+            participants=meeting.participants,
+            meeting_title=meeting.title,
+            meeting_started_at=meeting.started_at,
+            fallback_notes=fallback_notes,
+        )
+        action_result = active_ai.generate_action_items(
+            meeting.segments,
+            participants=meeting.participants,
+            meeting_title=meeting.title,
+            meeting_started_at=meeting.started_at,
+            fallback_notes=fallback_notes,
+        )
+
+        was_already_llm = meeting.summary is not None and meeting.summary.source == "llm"
+        has_existing_phase4 = bool(meeting.topics) or bool(meeting.chapters) or (
+            meeting.summary is not None and bool(meeting.summary.notes.strip())
+        )
+        has_existing_action_items = len(meeting.action_items) > 0
+
+        update_phase2 = summary_result.source == "llm" or not was_already_llm
+        update_phase4 = phase4_result.source == "llm" or (not was_already_llm and not has_existing_phase4)
+        # Preserve persisted action items when Phase 3 LLM fails even on mixed-provenance meetings
+        # (e.g., initial Phase 2 fell back to 'extractive' while Phase 3 saved LLM action items).
+        update_phase3 = action_result.source == "llm" or not has_existing_action_items
+
+        if meeting.summary is None:
+            db.add(
+                Summary(
+                    meeting_id=meeting.id,
+                    overview=summary_result.overview,
+                    notes=phase4_result.notes,
+                    source=summary_result.source,
+                    template="general",
+                )
+            )
+        else:
+            if update_phase2:
+                meeting.summary.overview = summary_result.overview
+                meeting.summary.source = summary_result.source
+            if update_phase4:
+                meeting.summary.notes = phase4_result.notes
+
+        if update_phase2:
+            db.execute(delete(SummaryPoint).where(SummaryPoint.meeting_id == meeting.id))
+            for pos, text_val in enumerate(summary_result.key_points):
+                db.add(SummaryPoint(meeting_id=meeting.id, text=text_val, position=pos))
+
+        if update_phase4:
+            db.execute(delete(Chapter).where(Chapter.meeting_id == meeting.id))
+            for ch in phase4_result.chapters:
+                db.add(
+                    Chapter(
+                        meeting_id=meeting.id,
+                        title=ch.title,
+                        start_ms=ch.start_ms,
+                        end_ms=ch.end_ms,
+                        body=ch.body,
+                        position=ch.position,
+                    )
+                )
+
+            db.execute(delete(Topic).where(Topic.meeting_id == meeting.id))
+            for pos, label in enumerate(phase4_result.topics):
+                db.add(Topic(meeting_id=meeting.id, label=label, position=pos))
+
+        if update_phase3:
+            _sync_regenerated_action_items(db, meeting, action_result.items)
+
         meeting.updated_at = _utc_now_naive()
         db.commit()
     except Exception:

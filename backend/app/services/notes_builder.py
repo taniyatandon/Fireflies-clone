@@ -95,6 +95,20 @@ _MID_FIRST_PERSON_RE = re.compile(
     r"(?:^|[,;\s])\b(?:i will|i'll|i am going to|i'm going to)\b",
     re.IGNORECASE,
 )
+_MID_I_CAN_RE = re.compile(
+    r"(?:^|[,;\s])\bi can\s+(?!try\b|maybe\b|perhaps\b|possibly\b|probably\b)[a-z]+\b",
+    re.IGNORECASE,
+)
+_CONDITIONAL_I_CAN_RE = re.compile(
+    r"\b(?:if|whether|unless|until|before|after|when|whenever|where)\s+i can\b",
+    re.IGNORECASE,
+)
+
+
+def _has_mid_first_person(text: str) -> bool:
+    if _MID_FIRST_PERSON_RE.search(text):
+        return True
+    return bool(_MID_I_CAN_RE.search(text) and not _CONDITIONAL_I_CAN_RE.search(text))
 _WEAK_ACTION_TRIGGER_RE = re.compile(
     r"(?:^\s*action item\s*:|\b(?:let's|let us|we should|someone needs to)\b)",
     re.IGNORECASE,
@@ -222,6 +236,7 @@ class BuiltChapter:
     start_ms: int
     body: str
     position: int
+    end_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -816,6 +831,7 @@ def _build_chapters(
             BuiltChapter(
                 title=_truncate(title, 120),
                 start_ms=bucket[0].start_ms,
+                end_ms=bucket[-1].end_ms,
                 body=_truncate(body_text, 280),
                 position=pos,
             )
@@ -959,7 +975,7 @@ def _build_action_items(
                 raw_task, exact_lookup, first_lookup
             )
             is_explicit_prefix = parent_is_explicit_prefix or bool(_ACTION_ITEM_PREFIX_RE.search(raw_task))
-            is_personal = bool(_FIRST_PERSON_RE.search(raw_task) or _MID_FIRST_PERSON_RE.search(raw_task))
+            is_personal = bool(_FIRST_PERSON_RE.search(raw_task) or _has_mid_first_person(raw_task))
             is_weak_team = bool(_WEAK_ACTION_TRIGGER_RE.search(raw_task))
 
             if not (is_personal or delegated_owner is not None or is_ambiguous_owner or is_explicit_prefix or is_weak_team):
@@ -987,7 +1003,7 @@ def _build_action_items(
                 nxt_owner, nxt_ambig = _match_delegated_owner(nxt.text, exact_lookup, first_lookup)
                 nxt_is_independent = bool(
                     _FIRST_PERSON_RE.search(nxt.text)
-                    or _MID_FIRST_PERSON_RE.search(nxt.text)
+                    or _has_mid_first_person(nxt.text)
                     or nxt_owner is not None
                     or nxt_ambig
                 )
@@ -1023,8 +1039,12 @@ def _build_action_items(
                 continue
 
             if is_personal and delegated_owner is None:
-                assignee_id = rec.speaker_id
-                assignee_label = rec.speaker_label
+                if rec.speaker_label.strip().lower() == "speaker":
+                    assignee_id = None
+                    assignee_label = None
+                else:
+                    assignee_id = rec.speaker_id
+                    assignee_label = rec.speaker_label
             elif delegated_owner is not None:
                 assignee_id, assignee_label = delegated_owner
             else:
