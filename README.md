@@ -8,7 +8,6 @@ Initial full-stack project setup for a Fireflies-style post-meeting workspace, s
 fireflies-clone/
 ├── frontend/          # Next.js (App Router, TypeScript, Tailwind CSS, shadcn/ui)
 ├── backend/           # FastAPI, SQLAlchemy 2.x, SQLite, Pydantic
-├── PROJECT_PLAN.md    # Architecture and implementation plan
 ├── README.md          # Root overview and quick-start guide
 └── .gitignore         # Ignores venvs, node_modules, SQLite data, build outputs, and env files
 ```
