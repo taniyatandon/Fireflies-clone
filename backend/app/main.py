@@ -8,6 +8,7 @@ from app.config import get_settings
 from app.database import SessionLocal, init_db
 from app.routers import action_items_router, health_router, meetings_router, meta_router
 from app.seed import seed_database
+from app.services.meeting_service import sync_missing_transcript_participants
 
 logging.basicConfig(
     level=logging.INFO,
@@ -25,6 +26,7 @@ def create_app(*, init_db_on_startup: bool = True) -> FastAPI:
             init_db()
             with SessionLocal() as db:
                 seed_database(db)
+                sync_missing_transcript_participants(db)
         yield
 
     app = FastAPI(

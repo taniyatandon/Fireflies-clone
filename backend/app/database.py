@@ -49,6 +49,39 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+_ACTION_ITEM_ADDITIVE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("due_date", "VARCHAR(32)"),
+    ("due_date_text", "VARCHAR(120)"),
+    ("due_date_status", "VARCHAR(24)"),
+    ("commitment_status", "VARCHAR(24) NOT NULL DEFAULT 'confirmed'"),
+    ("source_segment_id", "INTEGER REFERENCES transcript_segments(id) ON DELETE SET NULL"),
+    ("source_start_ms", "INTEGER"),
+)
+
+
+def _migrate_action_items_table(connection) -> None:
+    """Safely add nullable deadline/evidence columns to existing SQLite databases."""
+    rows = connection.execute(text("PRAGMA table_info(action_items)")).fetchall()
+    existing_cols = {row[1] for row in rows}
+    if not existing_cols:
+        return
+
+    for col_name, col_ddl in _ACTION_ITEM_ADDITIVE_COLUMNS:
+        if col_name not in existing_cols:
+            connection.execute(text(f"ALTER TABLE action_items ADD COLUMN {col_name} {col_ddl}"))
+
+
+def _migrate_channels_table(connection) -> None:
+    """Safely add optional channel columns to existing SQLite databases."""
+    rows = connection.execute(text("PRAGMA table_info(channels)")).fetchall()
+    existing_cols = {row[1] for row in rows}
+    if not existing_cols:
+        return
+
+    if "description" not in existing_cols:
+        connection.execute(text("ALTER TABLE channels ADD COLUMN description TEXT"))
+
+
 def init_db(target_engine: Engine | None = None, db_path: Path | None = None) -> None:
     """Create tables and verify SQLite write connectivity."""
     active_engine = target_engine or engine
@@ -60,6 +93,8 @@ def init_db(target_engine: Engine | None = None, db_path: Path | None = None) ->
     Base.metadata.create_all(bind=active_engine)
 
     with active_engine.begin() as connection:
+        _migrate_channels_table(connection)
+        _migrate_action_items_table(connection)
         connection.execute(text("SELECT 1"))
         connection.execute(text("CREATE TABLE IF NOT EXISTS _health_probe (id INTEGER PRIMARY KEY)"))
         connection.execute(text("DROP TABLE IF EXISTS _health_probe"))

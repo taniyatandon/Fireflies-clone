@@ -70,6 +70,13 @@ export function DetailsDrawer({
               <Hash className="h-3.5 w-3.5 text-muted-foreground" />
               <span>Channel: {meeting.channel.name}</span>
             </div>
+            <div className="flex items-center gap-2 text-foreground">
+              <Users className="h-3.5 w-3.5 text-muted-foreground" />
+              <span>
+                Host: {meeting.host_name ?? "Unknown"} · Created by:{" "}
+                {meeting.created_by}
+              </span>
+            </div>
           </div>
 
           {meeting.overview_preview && (
@@ -109,7 +116,7 @@ export function DetailsDrawer({
                       {p.name}
                     </span>
                   </div>
-                  {p.name === meeting.host_name && (
+                  {meeting.host_name && p.name === meeting.host_name && (
                     <Badge className="bg-accent text-accent-foreground hover:bg-accent text-[11px] font-normal">
                       Host
                     </Badge>

@@ -26,8 +26,66 @@ _SPEAKER_WITH_TS_RE = re.compile(
 )
 
 
+_METADATA_LINE_RE = re.compile(
+    r"^\s*(Date|Time|Title|Meeting|Host|Organizer|Participants|Attendees|Location|Agenda|Topic|Topics|Duration|Channel|Source)\s*:\s*(.*)$",
+    re.IGNORECASE,
+)
+_HEADING_PREFIX_RE = re.compile(r"^\s*#{1,6}\s+(.+)$")
+_UNDERLINE_RE = re.compile(r"^\s*[=\-_]{3,}\s*$")
+_TITLE_MINOR_WORDS = {
+    "a", "an", "and", "as", "at", "by", "for", "from", "in",
+    "of", "on", "or", "the", "to", "vs", "with", "&", "-", "–", "—", "|", "/",
+}
+_IGNORED_VALUE_TOKENS = {"unknown", "none", "n/a", "na", "tbd", "unassigned", ""}
+NON_PARTICIPANT_LABELS = {
+    "date", "time", "title", "meeting", "host", "organizer", "participant",
+    "participants", "attendee", "attendees", "location", "agenda", "topic",
+    "topics", "duration", "channel", "source", "guest", "speaker", "moderator",
+    "facilitator", "unknown", "none", "n/a", "na", "tbd", "unassigned",
+}
+_NAME_SUBWORD_SPLIT_RE = re.compile(r"([-'])")
+
+
+def _normalize_name_word(word: str) -> str:
+    parts = _NAME_SUBWORD_SPLIT_RE.split(word)
+    out: list[str] = []
+    for part in parts:
+        if not part or part in {"-", "'"}:
+            out.append(part)
+            continue
+        has_upper = any(ch.isupper() for ch in part)
+        has_lower = any(ch.islower() for ch in part)
+        if has_upper and has_lower and part[0].isupper():
+            out.append(part)
+        else:
+            out.append(part[0].upper() + part[1:].lower())
+    return "".join(out)
+
+
+def normalize_participant_name(raw: str | None, *, exclude_non_participants: bool = True) -> str | None:
+    """Trim/collapse whitespace, normalize capitalization, and exclude metadata labels."""
+    if not raw:
+        return None
+    collapsed = " ".join(raw.strip().split())
+    if not collapsed:
+        return None
+    if exclude_non_participants and collapsed.lower() in NON_PARTICIPANT_LABELS:
+        return None
+
+    normalized = " ".join(_normalize_name_word(word) for word in collapsed.split(" "))
+    if exclude_non_participants and normalized.lower() in NON_PARTICIPANT_LABELS:
+        return None
+    return normalized
+
+
 class TranscriptValidationError(ValueError):
     """Raised when an uploaded or pasted transcript fails validation."""
+
+
+@dataclass(frozen=True)
+class TranscriptMetadata:
+    host_name: str | None
+    participants: list[str]
 
 
 @dataclass(frozen=True)
@@ -37,6 +95,58 @@ class ParsedCue:
     end_ms: int
     text: str
     position: int
+
+
+def _clean_metadata_name(raw: str) -> str | None:
+    cleaned = " ".join(raw.strip().split())
+    if not cleaned or cleaned.lower() in _IGNORED_VALUE_TOKENS:
+        return None
+    return normalize_participant_name(cleaned)
+
+
+def extract_transcript_metadata(raw_text: str, transcript_format: str) -> TranscriptMetadata:
+    """Extract optional Host and Participants header metadata from plaintext or VTT transcripts."""
+    if not raw_text or not raw_text.strip():
+        return TranscriptMetadata(host_name=None, participants=[])
+
+    fmt = transcript_format.strip().lower()
+    if fmt == "json":
+        return TranscriptMetadata(host_name=None, participants=[])
+
+    cleaned = raw_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.strip() for line in cleaned.split("\n") if line.strip()]
+
+    host_name: str | None = None
+    participants: list[str] = []
+    seen_participants: set[str] = set()
+
+    for line in lines:
+        if fmt == "vtt":
+            if "-->" in line:
+                break
+            if line.upper().startswith("WEBVTT"):
+                continue
+            if line.upper().startswith("NOTE"):
+                line = line[4:].strip()
+                if not line:
+                    continue
+
+        match = _METADATA_LINE_RE.match(line)
+        if not match:
+            continue
+
+        key = match.group(1).strip().lower()
+        val = match.group(2).strip()
+        if key in {"host", "organizer"} and host_name is None:
+            host_name = _clean_metadata_name(val)
+        elif key in {"participants", "attendees"}:
+            for part in re.split(r"[,;]+", val):
+                person = _clean_metadata_name(part)
+                if person and person.lower() not in seen_participants:
+                    seen_participants.add(person.lower())
+                    participants.append(person)
+
+    return TranscriptMetadata(host_name=host_name, participants=participants)
 
 
 def infer_format_from_filename(filename: str | None, declared_format: str | None = None) -> str:
@@ -222,16 +332,110 @@ def _parse_vtt_cues(raw_text: str) -> list[tuple[str, int, int, str]]:
     return cues
 
 
-def _parse_plaintext_cues(raw_text: str) -> list[tuple[str, int, int, str]]:
+def _normalize_title_text(raw: str | None) -> str:
+    if not raw:
+        return ""
+    stripped = _HEADING_PREFIX_RE.sub(r"\1", raw.strip())
+    return " ".join(stripped.split()).lower()
+
+
+def _is_standalone_title_line(line: str, *, meeting_title: str | None = None) -> bool:
+    """Return True when an unlabeled leading line is a standalone document/meeting title rather than dialogue."""
+    cleaned = line.strip()
+    if not cleaned:
+        return False
+    if _HEADING_PREFIX_RE.match(cleaned) or _UNDERLINE_RE.match(cleaned):
+        return True
+
+    norm_line = _normalize_title_text(cleaned)
+    norm_meeting = _normalize_title_text(meeting_title)
+    if norm_meeting and norm_line == norm_meeting:
+        return True
+
+    if cleaned.endswith((".", "?", "!", ",", ";", ":")):
+        return False
+    words = cleaned.split()
+    if len(words) < 2 or len(words) > 12 or len(cleaned) > 100:
+        return False
+
+    capitalized_count = 0
+    for word in words:
+        token = word.strip("()[]{}\"'`.,;:-–—")
+        if not token:
+            continue
+        if token.lower() in _TITLE_MINOR_WORDS:
+            continue
+        first_ch = token[0]
+        if first_ch.isupper() or first_ch.isdigit():
+            capitalized_count += 1
+        else:
+            return False
+
+    return capitalized_count >= 2
+
+
+def _is_dialogue_line(line: str, *, meeting_title: str | None = None) -> bool:
+    """Return True when a plaintext line carries an explicit speaker or timestamp cue."""
+    if not line or _METADATA_LINE_RE.match(line) or _HEADING_PREFIX_RE.match(line) or _UNDERLINE_RE.match(line):
+        return False
+    norm_meeting = _normalize_title_text(meeting_title)
+    if norm_meeting and _normalize_title_text(line) == norm_meeting:
+        return False
+
+    speaker_ts = _SPEAKER_WITH_TS_RE.match(line)
+    if speaker_ts and _parse_plaintext_timestamp(speaker_ts.group(2)) is not None:
+        return True
+
+    ts_match = _LEADING_TS_RE.match(line)
+    if ts_match and _parse_plaintext_timestamp(ts_match.group(1)) is not None and ts_match.group(2).strip():
+        return True
+
+    speaker_match = _SPEAKER_PREFIX_RE.match(line)
+    if speaker_match:
+        candidate = speaker_match.group(1).strip()
+        body = speaker_match.group(2).strip()
+        if candidate.lower() not in {"http", "https"} and body:
+            return True
+
+    return False
+
+
+def _parse_plaintext_cues(raw_text: str, *, meeting_title: str | None = None) -> list[tuple[str, int, int, str]]:
     cleaned = raw_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     raw_lines = [line.strip() for line in cleaned.split("\n") if line.strip()]
     if not raw_lines:
         raise TranscriptValidationError("Transcript is empty.")
 
+    first_dialogue_idx = next(
+        (idx for idx, line in enumerate(raw_lines) if _is_dialogue_line(line, meeting_title=meeting_title)),
+        None,
+    )
+    if first_dialogue_idx is None:
+        raise TranscriptValidationError("Transcript is empty.")
+
+    # Non-dialogue lines preceding explicit header metadata (Date:, Host:, Participants:, etc.)
+    # belong to the document title/header block rather than spoken transcript turns.
+    last_header_meta_idx = -1
+    for idx in range(first_dialogue_idx):
+        line = raw_lines[idx]
+        if _METADATA_LINE_RE.match(line) or _HEADING_PREFIX_RE.match(line) or _UNDERLINE_RE.match(line):
+            last_header_meta_idx = idx
+
     parsed_entries: list[tuple[str, int | None, str]] = []
     structured_count = 0
 
-    for line in raw_lines:
+    for idx, line in enumerate(raw_lines):
+        if _METADATA_LINE_RE.match(line) or _HEADING_PREFIX_RE.match(line) or _UNDERLINE_RE.match(line):
+            continue
+
+        if idx < first_dialogue_idx:
+            if idx <= last_header_meta_idx:
+                continue
+            if _is_standalone_title_line(line, meeting_title=meeting_title):
+                continue
+            parsed_entries.append(("Speaker", None, line))
+            continue
+
         speaker_ts_match = _SPEAKER_WITH_TS_RE.match(line)
         if speaker_ts_match:
             ts_ms = _parse_plaintext_timestamp(speaker_ts_match.group(2))
@@ -256,6 +460,8 @@ def _parse_plaintext_cues(raw_text: str) -> list[tuple[str, int, int, str]]:
         if speaker_match:
             candidate = speaker_match.group(1).strip()
             body = speaker_match.group(2).strip()
+            if _METADATA_LINE_RE.match(line):
+                continue
             if candidate.lower() not in {"http", "https"} and body:
                 structured_count += 1
                 parsed_entries.append((candidate, None, body))
@@ -296,7 +502,13 @@ def _parse_plaintext_cues(raw_text: str) -> list[tuple[str, int, int, str]]:
     return cues
 
 
-def parse_transcript(raw_text: str, transcript_format: str, *, raw_byte_size: int | None = None) -> list[ParsedCue]:
+def parse_transcript(
+    raw_text: str,
+    transcript_format: str,
+    *,
+    raw_byte_size: int | None = None,
+    meeting_title: str | None = None,
+) -> list[ParsedCue]:
     """Validate and parse plaintext, WebVTT, or JSON transcripts into sorted non-overlapping cues."""
     byte_len = raw_byte_size if raw_byte_size is not None else len(raw_text.encode("utf-8"))
     if byte_len > MAX_TRANSCRIPT_BYTES:
@@ -314,7 +526,7 @@ def parse_transcript(raw_text: str, transcript_format: str, *, raw_byte_size: in
     elif fmt == "vtt":
         raw_cues = _parse_vtt_cues(raw_text)
     else:
-        raw_cues = _parse_plaintext_cues(raw_text)
+        raw_cues = _parse_plaintext_cues(raw_text, meeting_title=meeting_title)
 
     indexed = [(start_ms, idx, speaker, end_ms, text) for idx, (speaker, start_ms, end_ms, text) in enumerate(raw_cues)]
     indexed.sort(key=lambda item: (item[0], item[1]))

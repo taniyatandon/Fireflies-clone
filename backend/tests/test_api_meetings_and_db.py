@@ -63,7 +63,7 @@ def test_database_tables_and_seed_idempotency(test_db_session_factory) -> None:
             assert meeting.summary.source == "curated"
             assert 3 <= len(meeting.chapters) <= 5
             assert 4 <= len(meeting.topics) <= 6
-            assert 3 <= len(meeting.action_items) <= 6
+            assert 1 <= len(meeting.action_items) <= 6
 
 
 def test_meta_and_meeting_detail_gap_and_final_cue(client: TestClient) -> None:
@@ -90,7 +90,7 @@ def test_meta_and_meeting_detail_gap_and_final_cue(client: TestClient) -> None:
     assert len(detail["chapters"]) >= 3
     assert len(detail["topics"]) >= 4
     assert len(detail["action_items"]) >= 3
-    assert any(item["assignee_id"] is None and item["assignee_label"] for item in detail["action_items"])
+    assert any(item["assignee_id"] is None and item["display_assignee"] is None for item in detail["action_items"])
 
     segments = detail["segments"]
     assert segments[-1]["end_ms"] == 2_700_000

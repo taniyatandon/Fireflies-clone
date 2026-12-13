@@ -23,6 +23,12 @@ export interface Channel {
   name: string;
   slug: string;
   visibility: string;
+  description?: string | null;
+}
+
+export interface ChannelCreatePayload {
+  name: string;
+  description?: string | null;
 }
 
 export interface ChannelRef {
@@ -78,6 +84,12 @@ export interface Chapter {
 export interface ActionItem {
   id: number;
   text: string;
+  due_date?: string | null;
+  due_date_text?: string | null;
+  due_date_status?: "confirmed" | "tentative" | "unresolved" | null;
+  commitment_status?: string;
+  source_segment_id?: number | null;
+  source_start_ms?: number | null;
   completed: boolean;
   completed_at: string | null;
   assignee_id: number | null;
@@ -106,7 +118,8 @@ export interface MeetingListItem {
   duration_seconds: number;
   source: MeetingSource;
   channel: ChannelRef;
-  host_name: string;
+  created_by: string;
+  host_name: string | null;
   hosted_by_me: boolean;
   participants: ParticipantSummary[];
   overview_preview: string;
@@ -122,7 +135,8 @@ export interface MeetingDetail {
   source: MeetingSource;
   audio_url: string | null;
   channel: ChannelRef;
-  host_name: string;
+  created_by: string;
+  host_name: string | null;
   hosted_by_me: boolean;
   participants: Participant[];
   summary: MeetingSummary;
@@ -149,7 +163,8 @@ export interface SearchHit {
   duration_seconds: number;
   source: MeetingSource;
   channel: ChannelRef;
-  host_name: string;
+  created_by: string;
+  host_name: string | null;
   hosted_by_me: boolean;
   overview_preview: string;
   topics: string[];
@@ -175,6 +190,7 @@ export interface MeetingCreatePayload {
   channel_slug: string;
   source: MeetingSource;
   language?: string;
+  host_name?: string | null;
   participants: string[];
   transcript_format: TranscriptFormat;
   transcript: string;
@@ -184,6 +200,7 @@ export interface MeetingPatchPayload {
   title?: string;
   language?: string;
   channel_slug?: string;
+  host_name?: string | null;
   participants?: ParticipantUpdateInput[];
 }
 

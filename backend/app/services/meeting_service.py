@@ -36,7 +36,13 @@ from app.schemas.meta import ChannelRef, SearchHit, SearchSnippet
 from app.seed import DEFAULT_USER_EMAIL, ensure_default_user_and_channels
 from app.services.exporter import export_meeting_markdown, export_meeting_text
 from app.services.notes_builder import build_extractive_notes
-from app.services.transcript_parser import TranscriptValidationError, parse_transcript
+from app.services.transcript_parser import (
+    NON_PARTICIPANT_LABELS,
+    TranscriptValidationError,
+    extract_transcript_metadata,
+    normalize_participant_name,
+    parse_transcript,
+)
 from app.utils.colors import avatar_color_for_name, display_topic, normalize_topic
 
 _VALID_DATE_FILTERS = {"any", "today", "7d", "14d", "30d"}
@@ -69,11 +75,11 @@ def _meeting_detail_options():
     )
 
 
-def _host_info(meeting: Meeting) -> tuple[str, bool]:
+def _host_info(meeting: Meeting) -> tuple[str | None, bool]:
     host = next((p for p in meeting.participants if p.role == "host"), None)
     if host is not None:
         return host.name, host.name.strip().lower() == meeting.owner.name.strip().lower()
-    return meeting.owner.name, True
+    return None, False
 
 
 def _overview_preview(overview: str, limit: int = 140) -> str:
@@ -93,6 +99,7 @@ def _to_list_item(meeting: Meeting) -> MeetingListItem:
         duration_seconds=meeting.duration_seconds,
         source=meeting.source,
         channel=ChannelRef(slug=meeting.channel.slug, name=meeting.channel.name),
+        created_by=meeting.owner.name,
         host_name=host_name,
         hosted_by_me=hosted_by_me,
         participants=[
@@ -109,6 +116,12 @@ def _to_action_item_out(item: ActionItem) -> ActionItemOut:
     return ActionItemOut(
         id=item.id,
         text=item.text,
+        due_date=item.due_date,
+        due_date_text=item.due_date_text,
+        due_date_status=item.due_date_status,
+        commitment_status=item.commitment_status,
+        source_segment_id=item.source_segment_id,
+        source_start_ms=item.source_start_ms,
         completed=item.completed,
         completed_at=item.completed_at,
         assignee_id=item.assignee_id,
@@ -131,6 +144,7 @@ def _to_detail(meeting: Meeting) -> MeetingDetail:
         source=meeting.source,
         audio_url=meeting.audio_url,
         channel=ChannelRef(slug=meeting.channel.slug, name=meeting.channel.name),
+        created_by=meeting.owner.name,
         host_name=host_name,
         hosted_by_me=hosted_by_me,
         participants=[
@@ -230,7 +244,7 @@ def _apply_filters(
         )
 
     if participant and participant.strip():
-        p_norm = participant.strip().lower()
+        p_norm = " ".join(participant.strip().lower().split())
         p_exists = select(Participant.id).where(
             Participant.meeting_id == Meeting.id,
             func.lower(func.trim(Participant.name)) == p_norm,
@@ -421,6 +435,7 @@ def search_meetings(db: Session, q: str) -> list[SearchHit]:
                 duration_seconds=meeting.duration_seconds,
                 source=meeting.source,
                 channel=ChannelRef(slug=meeting.channel.slug, name=meeting.channel.name),
+                created_by=meeting.owner.name,
                 host_name=host_name,
                 hosted_by_me=hosted_by_me,
                 overview_preview=_overview_preview(overview),
@@ -439,7 +454,11 @@ def get_meeting_detail(db: Session, meeting_id: int) -> MeetingDetail:
 
 
 def _persist_extractive_notes(db: Session, meeting: Meeting, *, replace_action_items: bool) -> None:
-    notes = build_extractive_notes(meeting.segments)
+    notes = build_extractive_notes(
+        meeting.segments,
+        participants=meeting.participants,
+        meeting_started_at=meeting.started_at,
+    )
 
     if meeting.summary is None:
         db.add(
@@ -486,10 +505,139 @@ def _persist_extractive_notes(db: Session, meeting: Meeting, *, replace_action_i
                     assignee_id=item.assignee_id,
                     assignee_label=item.assignee_label,
                     text=item.text,
+                    due_date=item.due_date,
+                    due_date_text=item.due_date_text,
+                    due_date_status=item.due_date_status,
+                    commitment_status=item.commitment_status,
+                    source_segment_id=item.source_segment_id,
+                    source_start_ms=item.source_start_ms,
                     completed=False,
                     position=item.position,
                 )
             )
+
+
+def _collect_unique_names(raw_names: list[str], *, exclude_non_participants: bool = True) -> list[str]:
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_names:
+        cleaned = normalize_participant_name(raw, exclude_non_participants=exclude_non_participants)
+        if not cleaned:
+            continue
+        lower = cleaned.lower()
+        if lower not in seen:
+            seen.add(lower)
+            deduped.append(cleaned)
+    return deduped
+
+
+def _extract_distinct_cue_speakers(parsed_cues) -> list[str]:
+    return _collect_unique_names([cue.speaker_label for cue in parsed_cues])
+
+
+def normalize_existing_participants(db: Session) -> int:
+    """Safely normalize casing, deduplicate case-insensitively per meeting, and remove metadata participant rows."""
+    meetings = db.scalars(
+        select(Meeting).options(
+            selectinload(Meeting.participants),
+            selectinload(Meeting.segments),
+            selectinload(Meeting.action_items),
+        )
+    ).all()
+
+    changes = 0
+    for meeting in meetings:
+        if not meeting.participants:
+            continue
+
+        by_lower: dict[str, Participant] = {}
+        ordered = sorted(meeting.participants, key=lambda p: (0 if p.role == "host" else 1, p.id))
+        for participant in ordered:
+            norm = normalize_participant_name(participant.name)
+            if norm is None:
+                for seg in meeting.segments:
+                    if seg.speaker_id == participant.id:
+                        seg.speaker_id = None
+                for item in meeting.action_items:
+                    if item.assignee_id == participant.id:
+                        item.assignee_label = item.assignee_label or participant.name
+                        item.assignee_id = None
+                db.flush()
+                db.delete(participant)
+                changes += 1
+                continue
+
+            key = norm.lower()
+            existing_canonical = by_lower.get(key)
+            if existing_canonical is None:
+                by_lower[key] = participant
+                if participant.name != norm:
+                    participant.name = norm
+                    participant.avatar_color = avatar_color_for_name(norm)
+                    for seg in meeting.segments:
+                        if seg.speaker_id == participant.id:
+                            seg.speaker_label = norm
+                    for item in meeting.action_items:
+                        if item.assignee_id == participant.id:
+                            item.assignee_label = norm
+                    changes += 1
+            else:
+                if participant.role == "host":
+                    existing_canonical.role = "host"
+                for seg in meeting.segments:
+                    if seg.speaker_id == participant.id:
+                        seg.speaker_id = existing_canonical.id
+                        seg.speaker_label = existing_canonical.name
+                for item in meeting.action_items:
+                    if item.assignee_id == participant.id:
+                        item.assignee_id = existing_canonical.id
+                        item.assignee_label = existing_canonical.name
+                db.flush()
+                db.delete(participant)
+                changes += 1
+
+    if changes > 0:
+        db.commit()
+    return changes
+
+
+def sync_missing_transcript_participants(db: Session) -> int:
+    """Normalize existing participant records and backfill missing distinct transcript speakers without alias merging."""
+    normalize_existing_participants(db)
+
+    meetings = db.scalars(
+        select(Meeting).options(
+            selectinload(Meeting.participants),
+            selectinload(Meeting.segments),
+        )
+    ).all()
+
+    added_count = 0
+    for meeting in meetings:
+        if not meeting.segments:
+            continue
+
+        seen_lower = {p.name.strip().lower() for p in meeting.participants}
+        distinct_speakers = _collect_unique_names([seg.speaker_label for seg in meeting.segments])
+
+        for speaker_name in distinct_speakers:
+            key = speaker_name.lower()
+            if key in seen_lower:
+                continue
+            seen_lower.add(key)
+            db.add(
+                Participant(
+                    meeting_id=meeting.id,
+                    name=speaker_name,
+                    role="guest",
+                    avatar_color=avatar_color_for_name(speaker_name),
+                )
+            )
+            added_count += 1
+
+    if added_count > 0:
+        db.commit()
+    return added_count
 
 
 def create_meeting_from_transcript(
@@ -503,17 +651,20 @@ def create_meeting_from_transcript(
     participant_names: list[str],
     transcript_text: str,
     transcript_format: str,
+    host_name: str | None = None,
     raw_byte_size: int | None = None,
 ) -> MeetingDetail:
     cleaned_title = title.strip()
     if not cleaned_title:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Title is required.")
 
+    meta = extract_transcript_metadata(transcript_text, transcript_format)
     try:
         parsed_cues = parse_transcript(
             transcript_text,
             transcript_format,
             raw_byte_size=raw_byte_size,
+            meeting_title=cleaned_title,
         )
     except TranscriptValidationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -539,39 +690,44 @@ def create_meeting_from_transcript(
         db.add(meeting)
         db.flush()
 
-        deduped_names: list[str] = []
-        seen_names: set[str] = set()
-        for raw_name in participant_names:
-            cleaned = " ".join(raw_name.strip().split())
-            if cleaned and cleaned.lower() not in seen_names:
-                seen_names.add(cleaned.lower())
-                deduped_names.append(cleaned)
+        # Combine explicitly submitted participants and transcript metadata Participants: header, excluding labels
+        declared_names = _collect_unique_names([*participant_names, *meta.participants])
+        declared_lower_set = {name.lower() for name in declared_names}
 
-        has_owner_name = owner.name.strip().lower() in seen_names
-        participants_by_lower: dict[str, Participant] = {}
-        for idx, name in enumerate(deduped_names):
-            is_host = (
-                name.lower() == owner.name.strip().lower()
-                if has_owner_name
-                else idx == 0
-            )
+        # Resolve explicit actual host ONLY from explicit metadata/form input (never infer from creator/speaker)
+        raw_host_candidate = host_name.strip() if host_name and host_name.strip() else meta.host_name
+        resolved_host = normalize_participant_name(raw_host_candidate) if raw_host_candidate else None
+
+        distinct_speakers = _extract_distinct_cue_speakers(parsed_cues)
+        resolved_names = _collect_unique_names(
+            distinct_speakers + declared_names + ([resolved_host] if resolved_host else [])
+        )
+        host_lower = resolved_host.lower() if resolved_host else None
+
+        declared_participants_by_lower: dict[str, Participant] = {}
+        for name in resolved_names:
             participant = Participant(
                 meeting_id=meeting.id,
                 name=name,
-                role="host" if is_host else "guest",
+                role="host" if host_lower and name.lower() == host_lower else "guest",
                 avatar_color=avatar_color_for_name(name),
             )
             db.add(participant)
             db.flush()
-            participants_by_lower[name.lower()] = participant
+            if name.lower() in declared_lower_set:
+                declared_participants_by_lower[name.lower()] = participant
 
         created_segments: list[TranscriptSegment] = []
         for cue in parsed_cues:
-            matched = participants_by_lower.get(cue.speaker_label.strip().lower())
+            cue_norm = normalize_participant_name(cue.speaker_label)
+            matched = declared_participants_by_lower.get(cue_norm.lower()) if cue_norm else None
+            display_label = cue_norm if cue_norm is not None else (
+                " ".join(cue.speaker_label.strip().split()) or "Speaker"
+            )
             seg = TranscriptSegment(
                 meeting_id=meeting.id,
                 speaker_id=matched.id if matched is not None else None,
-                speaker_label=matched.name if matched is not None else cue.speaker_label,
+                speaker_label=matched.name if matched is not None else display_label,
                 start_ms=cue.start_ms,
                 end_ms=cue.end_ms,
                 text=cue.text,
@@ -581,7 +737,7 @@ def create_meeting_from_transcript(
             created_segments.append(seg)
 
         db.flush()
-        db.refresh(meeting, attribute_names=["segments"])
+        db.refresh(meeting, attribute_names=["segments", "participants"])
         _persist_extractive_notes(db, meeting, replace_action_items=True)
         db.commit()
     except HTTPException:
@@ -602,6 +758,7 @@ def create_meeting_from_json_payload(db: Session, payload: MeetingCreateIn) -> M
         channel_slug=payload.channel_slug,
         source=payload.source,
         language=payload.language,
+        host_name=payload.host_name,
         participant_names=payload.participants,
         transcript_text=payload.transcript,
         transcript_format=payload.transcript_format,
@@ -633,29 +790,51 @@ def patch_meeting(db: Session, meeting_id: int, payload: MeetingPatchIn) -> Meet
 
         if payload.participants is not None:
             existing_by_id = {p.id: p for p in meeting.participants}
-            kept_ids: set[int] = set()
+            deduped_entries: dict[str, tuple[int | None, str, str | None, str]] = {}
 
             for entry in payload.participants:
-                cleaned_name = " ".join(entry.name.strip().split())
-                if not cleaned_name:
+                collapsed = " ".join(entry.name.strip().split())
+                if not collapsed:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail="Participant name cannot be empty.",
                     )
+                normalized_name = normalize_participant_name(collapsed)
+                if normalized_name is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f'"{collapsed}" is a metadata label and cannot be a participant.',
+                    )
 
-                if entry.id is not None:
-                    existing = existing_by_id.get(entry.id)
+                key = normalized_name.lower()
+                email_val = entry.email.strip() if entry.email else None
+                if key not in deduped_entries:
+                    deduped_entries[key] = (entry.id, normalized_name, email_val, entry.role)
+                else:
+                    prev_id, prev_name, prev_email, prev_role = deduped_entries[key]
+                    merged_id = prev_id if prev_id is not None else entry.id
+                    merged_email = prev_email or email_val
+                    merged_role = "host" if (prev_role == "host" or entry.role == "host") else "guest"
+                    deduped_entries[key] = (merged_id, prev_name, merged_email, merged_role)
+
+            kept_ids: set[int] = set()
+            canonical_by_lower: dict[str, Participant] = {}
+
+            for key, (entry_id, cleaned_name, email_val, role_val) in deduped_entries.items():
+                if entry_id is not None:
+                    existing = existing_by_id.get(entry_id)
                     if existing is None:
                         raise HTTPException(
                             status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"Participant {entry.id} does not belong to this meeting.",
+                            detail=f"Participant {entry_id} does not belong to this meeting.",
                         )
                     kept_ids.add(existing.id)
                     name_changed = existing.name != cleaned_name
                     existing.name = cleaned_name
-                    existing.email = entry.email.strip() if entry.email else None
-                    existing.role = entry.role
+                    existing.email = email_val
+                    existing.role = role_val
                     existing.avatar_color = avatar_color_for_name(cleaned_name)
+                    canonical_by_lower[key] = existing
 
                     if name_changed:
                         for seg in meeting.segments:
@@ -665,18 +844,34 @@ def patch_meeting(db: Session, meeting_id: int, payload: MeetingPatchIn) -> Meet
                             if item.assignee_id == existing.id:
                                 item.assignee_label = cleaned_name
                 else:
-                    db.add(
-                        Participant(
-                            meeting_id=meeting.id,
-                            name=cleaned_name,
-                            email=entry.email.strip() if entry.email else None,
-                            role=entry.role,
-                            avatar_color=avatar_color_for_name(cleaned_name),
-                        )
+                    created_p = Participant(
+                        meeting_id=meeting.id,
+                        name=cleaned_name,
+                        email=email_val,
+                        role=role_val,
+                        avatar_color=avatar_color_for_name(cleaned_name),
                     )
+                    db.add(created_p)
+                    db.flush()
+                    canonical_by_lower[key] = created_p
 
             for participant_id, existing in existing_by_id.items():
                 if participant_id in kept_ids:
+                    continue
+
+                norm_existing = normalize_participant_name(existing.name)
+                merge_target = canonical_by_lower.get(norm_existing.lower()) if norm_existing else None
+                if merge_target is not None:
+                    for seg in meeting.segments:
+                        if seg.speaker_id == participant_id:
+                            seg.speaker_id = merge_target.id
+                            seg.speaker_label = merge_target.name
+                    for item in meeting.action_items:
+                        if item.assignee_id == participant_id:
+                            item.assignee_id = merge_target.id
+                            item.assignee_label = merge_target.name
+                    db.flush()
+                    db.delete(existing)
                     continue
 
                 has_segments = db.scalar(
@@ -698,6 +893,37 @@ def patch_meeting(db: Session, meeting_id: int, payload: MeetingPatchIn) -> Meet
 
                 db.flush()
                 db.delete(existing)
+
+        if "host_name" in payload.model_fields_set:
+            db.flush()
+            db.refresh(meeting, attribute_names=["participants"])
+            raw_host = payload.host_name.strip() if payload.host_name else ""
+            cleaned_host = " ".join(raw_host.split())
+            if not cleaned_host or cleaned_host.lower() in {"unknown", "none", "n/a", "na", "tbd"}:
+                for p in meeting.participants:
+                    p.role = "guest"
+            else:
+                normalized_host = normalize_participant_name(cleaned_host)
+                if normalized_host is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Host name cannot be a metadata label.",
+                    )
+                matched_participant = next(
+                    (p for p in meeting.participants if p.name.strip().lower() == normalized_host.lower()),
+                    None,
+                )
+                for p in meeting.participants:
+                    p.role = "host" if matched_participant is not None and p.id == matched_participant.id else "guest"
+                if matched_participant is None:
+                    db.add(
+                        Participant(
+                            meeting_id=meeting.id,
+                            name=normalized_host,
+                            role="host",
+                            avatar_color=avatar_color_for_name(normalized_host),
+                        )
+                    )
 
         meeting.updated_at = _utc_now_naive()
         db.commit()

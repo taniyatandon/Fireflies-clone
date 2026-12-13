@@ -57,10 +57,12 @@ export function BrandMark() {
 export function Sidebar({
   onAddMeeting,
   onOpenSearch,
+  onCreateChannel,
   onNavigate,
 }: {
   onAddMeeting: () => void;
   onOpenSearch?: () => void;
+  onCreateChannel?: () => void;
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
@@ -167,10 +169,24 @@ export function Sidebar({
         </div>
 
         <div className="space-y-0.5">
-          <p className="flex items-center gap-1.5 px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            <FolderKanban className="h-3 w-3" />
-            Channels
-          </p>
+          <div className="flex items-center justify-between px-2.5 pb-1">
+            <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <FolderKanban className="h-3 w-3" />
+              Channels
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                onNavigate?.();
+                onCreateChannel?.();
+              }}
+              aria-label="Create channel"
+              title="Create channel"
+              className="flex h-5 w-5 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-sidebar-foreground"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
           {visibleChannels.map((ch) => (
             <Link
               key={ch.slug}

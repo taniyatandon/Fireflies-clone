@@ -62,6 +62,12 @@ class TranscriptSegmentOut(BaseModel):
 class ActionItemOut(BaseModel):
     id: int
     text: str
+    due_date: str | None = None
+    due_date_text: str | None = None
+    due_date_status: str | None = None
+    commitment_status: str = "confirmed"
+    source_segment_id: int | None = None
+    source_start_ms: int | None = None
     completed: bool
     completed_at: datetime | None = None
     assignee_id: int | None = None
@@ -78,7 +84,8 @@ class MeetingListItem(BaseModel):
     duration_seconds: int
     source: str
     channel: ChannelRef
-    host_name: str
+    created_by: str
+    host_name: str | None = None
     hosted_by_me: bool
     participants: list[ParticipantSummaryOut]
     overview_preview: str
@@ -94,7 +101,8 @@ class MeetingDetail(BaseModel):
     source: str
     audio_url: str | None = None
     channel: ChannelRef
-    host_name: str
+    created_by: str
+    host_name: str | None = None
     hosted_by_me: bool
     participants: list[ParticipantOut]
     summary: SummaryOut
@@ -113,6 +121,7 @@ class MeetingCreateIn(BaseModel):
     channel_slug: str = "uploads"
     source: Literal["notetaker", "upload", "desktop", "extension"] = "upload"
     language: str = Field(default="en", min_length=2, max_length=16)
+    host_name: str | None = Field(default=None, max_length=120)
     participants: list[str] = Field(default_factory=list)
     transcript_format: Literal["plaintext", "vtt", "json"] = "plaintext"
     transcript: str
@@ -122,6 +131,7 @@ class MeetingPatchIn(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     language: str | None = Field(default=None, min_length=2, max_length=16)
     channel_slug: str | None = None
+    host_name: str | None = Field(default=None, max_length=120)
     participants: list[ParticipantUpdateIn] | None = None
 
 

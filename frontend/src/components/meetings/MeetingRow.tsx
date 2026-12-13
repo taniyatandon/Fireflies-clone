@@ -102,7 +102,7 @@ export function MeetingRow({
             >
               #{meeting.channel.name}
             </Badge>
-            {!meeting.hosted_by_me && (
+            {meeting.host_name && !meeting.hosted_by_me && (
               <Badge className="bg-accent text-accent-foreground hover:bg-accent font-normal text-[11px]">
                 Shared
               </Badge>
@@ -115,7 +115,7 @@ export function MeetingRow({
               <Clock className="h-3 w-3" />
               {formatDuration(meeting.duration_seconds)}
             </span>
-            <span>Host: {meeting.host_name}</span>
+            <span>Host: {meeting.host_name ?? "Unknown"}</span>
             {participantSummary && (
               <span className="hidden md:inline text-muted-foreground">
                 · {participantSummary}

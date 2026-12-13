@@ -1,12 +1,14 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
+  createChannel,
   fetchChannels,
   fetchMe,
   searchMeetingsGlobal,
 } from "@/services/meta.service";
+import type { Channel, ChannelCreatePayload } from "@/types/api";
 
 export function useMeQuery() {
   return useQuery({
@@ -21,6 +23,19 @@ export function useChannelsQuery() {
     queryKey: ["channels"],
     queryFn: fetchChannels,
     staleTime: 5 * 60_000,
+  });
+}
+
+export function useCreateChannelMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: ChannelCreatePayload) => createChannel(payload),
+    onSuccess: (created) => {
+      queryClient.setQueryData<Channel[]>(["channels"], (prev) =>
+        prev ? [...prev, created] : [created],
+      );
+      void queryClient.invalidateQueries({ queryKey: ["channels"] });
+    },
   });
 }
 

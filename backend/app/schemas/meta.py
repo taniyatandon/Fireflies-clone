@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class UserOut(BaseModel):
@@ -16,6 +16,12 @@ class ChannelOut(BaseModel):
     name: str
     slug: str
     visibility: str
+    description: str | None = None
+
+
+class ChannelCreateIn(BaseModel):
+    name: str = Field(..., max_length=80)
+    description: str | None = Field(default=None, max_length=280)
 
 
 class ChannelRef(BaseModel):
@@ -37,7 +43,8 @@ class SearchHit(BaseModel):
     duration_seconds: int
     source: str
     channel: ChannelRef
-    host_name: str
+    created_by: str
+    host_name: str | None = None
     hosted_by_me: bool
     overview_preview: str
     topics: list[str]

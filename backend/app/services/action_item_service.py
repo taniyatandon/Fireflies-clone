@@ -18,6 +18,12 @@ def _to_out(item: ActionItem) -> ActionItemOut:
     return ActionItemOut(
         id=item.id,
         text=item.text,
+        due_date=item.due_date,
+        due_date_text=item.due_date_text,
+        due_date_status=item.due_date_status,
+        commitment_status=item.commitment_status,
+        source_segment_id=item.source_segment_id,
+        source_start_ms=item.source_start_ms,
         completed=item.completed,
         completed_at=item.completed_at,
         assignee_id=item.assignee_id,
@@ -89,6 +95,10 @@ def create_action_item(db: Session, meeting_id: int, payload: ActionItemCreateIn
             assignee_id=assignee_id,
             assignee_label=assignee_label,
             text=cleaned_text,
+            due_date=payload.due_date.strip() if payload.due_date and payload.due_date.strip() else None,
+            due_date_text=payload.due_date_text.strip() if payload.due_date_text and payload.due_date_text.strip() else None,
+            due_date_status=payload.due_date_status,
+            commitment_status="confirmed",
             completed=False,
             completed_at=None,
             position=next_pos,
@@ -135,6 +145,19 @@ def patch_action_item(db: Session, item_id: int, payload: ActionItemPatchIn) -> 
             )
             item.assignee_id = resolved_id
             item.assignee_label = resolved_label
+
+        if "due_date" in fields:
+            item.due_date = payload.due_date.strip() if payload.due_date and payload.due_date.strip() else None
+
+        if "due_date_text" in fields:
+            item.due_date_text = (
+                payload.due_date_text.strip()
+                if payload.due_date_text and payload.due_date_text.strip()
+                else None
+            )
+
+        if "due_date_status" in fields:
+            item.due_date_status = payload.due_date_status
 
         if "completed" in fields and payload.completed is not None:
             item.completed = payload.completed

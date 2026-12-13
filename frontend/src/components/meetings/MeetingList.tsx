@@ -21,6 +21,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMeetingsQuery } from "@/hooks/use-meetings";
 import { useChannelsQuery } from "@/hooks/use-meta";
+import { dedupeParticipantNames } from "@/lib/participants";
 import { getDateGroupLabel } from "@/lib/time";
 import type { MeetingListItem, MeetingsQueryParams } from "@/types/api";
 
@@ -100,16 +101,16 @@ export function MeetingList() {
   };
 
   const participantOptions = useMemo(() => {
-    const names = new Set<string>();
+    const rawNames: string[] = [];
     for (const m of meetings) {
       for (const p of m.participants) {
-        names.add(p.name);
+        rawNames.push(p.name);
       }
     }
     if (queryParams.participant) {
-      names.add(queryParams.participant);
+      rawNames.push(queryParams.participant);
     }
-    return Array.from(names).sort((a, b) => a.localeCompare(b));
+    return dedupeParticipantNames(rawNames);
   }, [meetings, queryParams.participant]);
 
   const topicOptions = useMemo(() => {

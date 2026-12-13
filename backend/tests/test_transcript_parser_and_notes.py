@@ -135,9 +135,87 @@ def test_extractive_notes_builder_heuristics() -> None:
     assert len(notes.chapters) == 1
     assert notes.chapters[0].start_ms == 0
     assert len(notes.topics) > 0
-    assert len(notes.action_items) == 3
-    # Personal commitment assigns speaker_id & label; team commitment stays unassigned
+    assert len(notes.action_items) == 2
+    # Personal commitment assigns Guest Vendor label; team commitment stays unassigned; opener "Let's align" ignored
     assert notes.action_items[0].assignee_id is None
-    assert notes.action_items[0].assignee_label is None
+    assert notes.action_items[0].assignee_label == "Guest Vendor"
+    assert notes.action_items[0].due_date is None
+    assert notes.action_items[0].due_date_text == "tomorrow morning"
+    assert notes.action_items[0].due_date_status == "unresolved"
     assert notes.action_items[1].assignee_id is None
-    assert notes.action_items[1].assignee_label == "Guest Vendor"
+    assert notes.action_items[1].assignee_label is None
+
+
+def test_standalone_meeting_title_and_metadata_excluded_from_dialogue() -> None:
+    raw = (
+        "Quarterly Business Review\n"
+        "Date: December 13, 2026\n"
+        "Host: Priya\n"
+        "Participants: Priya, Rahul, Emma\n\n"
+        "Priya: Welcome everyone. Today we need to review our quarterly performance.\n"
+        "Rahul: I will prepare the sales performance report by Monday.\n"
+        "Priya: Rahul, you are responsible for the sales report.\n"
+        "Emma: I will review the customer feedback and share the findings by Tuesday.\n"
+        "Priya: I will send the revised quarterly presentation to the leadership team tomorrow.\n"
+        "Rahul: We should consider expanding into a new market next quarter.\n"
+        "Emma: I might help with the competitor research, but I need to confirm my availability first.\n"
+        "Priya: Let's finalize the budget after reviewing the sales report.\n"
+        "Rahul: I will also prepare the revenue forecast by Wednesday.\n"
+        "Emma: I will share the customer retention analysis before the next review.\n"
+        "Priya: Thanks everyone. We will discuss the results in our next meeting.\n"
+    )
+    cues = parse_transcript(raw, "plaintext", meeting_title="Quarterly Business Review")
+    assert len(cues) == 11
+    assert [c.speaker_label for c in cues] == [
+        "Priya",
+        "Rahul",
+        "Priya",
+        "Emma",
+        "Priya",
+        "Rahul",
+        "Emma",
+        "Priya",
+        "Rahul",
+        "Emma",
+        "Priya",
+    ]
+    assert all(c.speaker_label != "Speaker" for c in cues)
+    assert all("Quarterly Business Review" not in c.text for c in cues)
+    assert cues[0].start_ms == 0
+    assert cues[-1].start_ms == 10 * 8000
+
+    # Also skip a standalone title even without Date/Host metadata headers
+    title_only = (
+        "Quarterly Business Review\n\n"
+        "Priya: Welcome everyone.\n"
+        "Rahul: Ready to start.\n"
+    )
+    title_only_cues = parse_transcript(title_only, "plaintext")
+    assert [(c.speaker_label, c.text) for c in title_only_cues] == [
+        ("Priya", "Welcome everyone."),
+        ("Rahul", "Ready to start."),
+    ]
+
+
+def test_legitimate_opening_dialogue_near_beginning_preserved() -> None:
+    unlabeled_opener = (
+        "Welcome everyone, thanks for joining today.\n"
+        "Priya: Let's review the metrics first.\n"
+        "Rahul: Sounds good.\n"
+    )
+    cues = parse_transcript(unlabeled_opener, "plaintext")
+    assert [(c.speaker_label, c.text) for c in cues] == [
+        ("Speaker", "Welcome everyone, thanks for joining today."),
+        ("Priya", "Let's review the metrics first."),
+        ("Rahul", "Sounds good."),
+    ]
+
+    timestamped_opener = (
+        "[00:00] Welcome everyone.\n"
+        "[00:08] Priya: Let's get started.\n"
+    )
+    ts_cues = parse_transcript(timestamped_opener, "plaintext")
+    assert [(c.speaker_label, c.start_ms, c.text) for c in ts_cues] == [
+        ("Speaker", 0, "Welcome everyone."),
+        ("Priya", 8000, "Let's get started."),
+    ]

@@ -25,6 +25,7 @@ import {
   useUploadMeetingMutation,
 } from "@/hooks/use-meetings";
 import { useChannelsQuery } from "@/hooks/use-meta";
+import { dedupeParticipantNames, normalizeParticipantName } from "@/lib/participants";
 import type { TranscriptFormat } from "@/types/api";
 
 const MAX_BYTES = 2_000_000;
@@ -33,6 +34,7 @@ const meetingFormSchema = z.object({
   title: z.string().trim().min(1, "Meeting title is required.").max(255),
   started_at: z.string().min(1, "Start date and time is required."),
   channel_slug: z.string().min(1, "Channel is required."),
+  hostName: z.string().max(120),
   participantsText: z.string(),
   transcript_format: z.enum(["plaintext", "vtt", "json"]),
   transcript: z.string(),
@@ -74,7 +76,8 @@ export function MeetingForm({
       title: "",
       started_at: localDatetimeDefault(),
       channel_slug: defaultChannel,
-      participantsText: "Alex Morgan, Priya Shah",
+      hostName: "",
+      participantsText: "",
       transcript_format: "plaintext",
       transcript: "",
     },
@@ -113,10 +116,10 @@ export function MeetingForm({
 
   const onSubmit = async (values: MeetingFormValues) => {
     setServerError(null);
-    const participants = values.participantsText
-      .split(",")
-      .map((name) => name.trim())
-      .filter(Boolean);
+    const participants = dedupeParticipantNames(values.participantsText.split(","));
+    const cleanedHost = values.hostName.trim()
+      ? (normalizeParticipantName(values.hostName) ?? "")
+      : "";
     const startedIso = new Date(values.started_at).toISOString();
 
     try {
@@ -130,6 +133,7 @@ export function MeetingForm({
           started_at: startedIso,
           channel_slug: values.channel_slug,
           source: "upload",
+          host_name: cleanedHost ? cleanedHost : null,
           participants,
           transcript_format: values.transcript_format as TranscriptFormat,
           transcript: values.transcript,
@@ -150,6 +154,9 @@ export function MeetingForm({
         formData.append("started_at", startedIso);
         formData.append("channel_slug", values.channel_slug);
         formData.append("source", "upload");
+        if (cleanedHost) {
+          formData.append("host_name", cleanedHost);
+        }
         formData.append("participants", JSON.stringify(participants));
         formData.append("file", selectedFile);
 
@@ -249,16 +256,30 @@ export function MeetingForm({
           />
         </div>
 
-        <div className="space-y-1.5 sm:col-span-2">
+        <div className="space-y-1.5">
+          <Label htmlFor="meeting-host-name">
+            Actual host{" "}
+            <span className="font-normal text-muted-foreground">
+              (optional)
+            </span>
+          </Label>
+          <Input
+            id="meeting-host-name"
+            placeholder="e.g., Priya (leave blank if unknown)"
+            {...form.register("hostName")}
+          />
+        </div>
+
+        <div className="space-y-1.5">
           <Label htmlFor="meeting-participants">
             Participants{" "}
             <span className="font-normal text-muted-foreground">
-              (comma-separated)
+              (optional, comma-separated)
             </span>
           </Label>
           <Input
             id="meeting-participants"
-            placeholder="Alex Morgan, Priya Shah, Jordan Lee"
+            placeholder="Leave blank to detect from transcript"
             {...form.register("participantsText")}
           />
         </div>

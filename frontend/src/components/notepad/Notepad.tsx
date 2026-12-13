@@ -77,6 +77,7 @@ export function Notepad({ meetingId }: { meetingId: number }) {
       duration_seconds: meeting.duration_seconds,
       source: meeting.source,
       channel: meeting.channel,
+      created_by: meeting.created_by,
       host_name: meeting.host_name,
       hosted_by_me: meeting.hosted_by_me,
       participants: meeting.participants.map((p) => ({
@@ -218,7 +219,8 @@ export function Notepad({ meetingId }: { meetingId: number }) {
                 <Clock className="h-3.5 w-3.5" />
                 {formatDuration(meeting.duration_seconds)}
               </span>
-              <span>Host: {meeting.host_name}</span>
+              <span>Host: {meeting.host_name ?? "Unknown"}</span>
+              <span>Created by: {meeting.created_by}</span>
               <div className="flex items-center gap-1.5">
                 <AvatarGroup className="-space-x-1 *:data-[slot=avatar]:ring-2 *:data-[slot=avatar]:ring-card">
                   {meeting.participants.slice(0, 5).map((p) => (

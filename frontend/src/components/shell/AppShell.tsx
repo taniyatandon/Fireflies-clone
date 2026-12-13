@@ -5,6 +5,7 @@ import { Suspense, useState, type ReactNode } from "react";
 
 import { MeetingForm } from "@/components/meetings/MeetingForm";
 import { CommandSearch } from "@/components/shell/CommandSearch";
+import { CreateChannelDialog } from "@/components/shell/CreateChannelDialog";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { TopBar } from "@/components/shell/TopBar";
 import {
@@ -32,6 +33,7 @@ export function AppShell({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [createChannelOpen, setCreateChannelOpen] = useState(false);
 
   return (
     <div
@@ -47,6 +49,7 @@ export function AppShell({
           <Sidebar
             onAddMeeting={() => setCreateOpen(true)}
             onOpenSearch={() => setCommandOpen(true)}
+            onCreateChannel={() => setCreateChannelOpen(true)}
           />
         </Suspense>
       </aside>
@@ -58,6 +61,7 @@ export function AppShell({
             <Sidebar
               onAddMeeting={() => setCreateOpen(true)}
               onOpenSearch={() => setCommandOpen(true)}
+              onCreateChannel={() => setCreateChannelOpen(true)}
               onNavigate={() => setMobileNavOpen(false)}
             />
           </Suspense>
@@ -83,6 +87,11 @@ export function AppShell({
       </div>
 
       <CommandSearch open={commandOpen} onOpenChange={setCommandOpen} />
+
+      <CreateChannelDialog
+        open={createChannelOpen}
+        onOpenChange={setCreateChannelOpen}
+      />
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">

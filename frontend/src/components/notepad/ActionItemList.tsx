@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CheckSquare, Loader2, Pencil, Plus, Trash2, User, X } from "lucide-react";
+import { Check, CheckSquare, Clock, Loader2, Pencil, Plus, Trash2, User, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
@@ -274,7 +274,7 @@ export function ActionItemList({
                       >
                         {item.text}
                       </p>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {item.display_assignee ? (
                           <Badge
                             variant="secondary"
@@ -287,6 +287,31 @@ export function ActionItemList({
                           <span className="text-[11px] text-muted-foreground">
                             Unassigned
                           </span>
+                        )}
+                        {item.due_date_text && (
+                          <Badge
+                            variant="outline"
+                            title={
+                              item.due_date
+                                ? `Parsed date: ${item.due_date}`
+                                : item.due_date_status === "unresolved"
+                                  ? "Relative or unresolved deadline"
+                                  : undefined
+                            }
+                            className={cn(
+                              "px-2 py-0 text-[11px] font-normal",
+                              item.due_date_status === "tentative"
+                                ? "border-amber-300/70 text-amber-700 dark:border-amber-700/60 dark:text-amber-300"
+                                : "border-border text-muted-foreground",
+                            )}
+                          >
+                            <Clock className="mr-1 h-2.5 w-2.5" />
+                            {item.due_date_text}
+                            {item.due_date ? ` (${item.due_date})` : ""}
+                            {item.due_date_status === "tentative"
+                              ? " (tentative)"
+                              : ""}
+                          </Badge>
                         )}
                       </div>
                     </div>

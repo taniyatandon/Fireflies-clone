@@ -30,6 +30,7 @@ class Channel(Base):
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     slug: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
     visibility: Mapped[str] = mapped_column(String(20), nullable=False, default="public")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     meetings: Mapped[list["Meeting"]] = relationship(back_populates="channel")
 
@@ -171,6 +172,14 @@ class ActionItem(Base):
     )
     assignee_label: Mapped[str | None] = mapped_column(String(120), nullable=True)
     text: Mapped[str] = mapped_column(Text, nullable=False)
+    due_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    due_date_text: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    due_date_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    commitment_status: Mapped[str] = mapped_column(String(24), nullable=False, default="confirmed", server_default="confirmed")
+    source_segment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("transcript_segments.id", ondelete="SET NULL"), nullable=True
+    )
+    source_start_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

@@ -128,8 +128,14 @@ export function EditMeetingDialog({
         <DialogHeader>
           <DialogTitle>Edit meeting</DialogTitle>
           <DialogDescription>
-            Update the meeting title, channel, or participants. Renaming a
-            speaker updates their attributed transcript lines.
+            Update the meeting title, channel, actual host, or participants.
+            {detail?.created_by && (
+              <>
+                {" "}
+                Created by <span className="font-medium text-foreground">{detail.created_by}</span>{" "}
+                (editing host or participants does not change the creator).
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -212,9 +218,17 @@ export function EditMeetingDialog({
                       render={({ field }) => (
                         <Select
                           value={field.value}
-                          onValueChange={(v) =>
-                            field.onChange((v ?? "guest") as "host" | "guest")
-                          }
+                          onValueChange={(v) => {
+                            const nextRole = (v ?? "guest") as "host" | "guest";
+                            if (nextRole === "host") {
+                              fields.forEach((_, otherIdx) => {
+                                if (otherIdx !== idx) {
+                                  form.setValue(`participants.${otherIdx}.role`, "guest");
+                                }
+                              });
+                            }
+                            field.onChange(nextRole);
+                          }}
                         >
                           <SelectTrigger className="w-[95px] bg-card text-xs">
                             <SelectValue>

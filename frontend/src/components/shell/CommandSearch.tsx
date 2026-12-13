@@ -134,7 +134,7 @@ export function CommandSearch({
                     </div>
                   ) : (
                     <p className="ml-6 truncate text-xs text-muted-foreground">
-                      {getDateGroupLabel(hit.started_at)} · Host: {hit.host_name}
+                      {getDateGroupLabel(hit.started_at)} · Host: {hit.host_name ?? "Unknown"}
                     </p>
                   )}
                 </button>

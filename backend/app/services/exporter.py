@@ -22,11 +22,47 @@ def format_duration_seconds(seconds: int) -> str:
     return f"{secs}s"
 
 
+def _format_action_item_meta(item) -> str:
+    assignee = item.assignee.name if item.assignee else item.assignee_label
+    parts: list[str] = []
+    if assignee:
+        parts.append(f"Assignee: {assignee}")
+    if getattr(item, "due_date_text", None):
+        status = getattr(item, "due_date_status", None)
+        parsed = getattr(item, "due_date", None)
+        if parsed:
+            parts.append(f"Due: {item.due_date_text} ({parsed})")
+        elif status in {"tentative", "unresolved"}:
+            parts.append(f"Due: {item.due_date_text} ({status})")
+        else:
+            parts.append(f"Due: {item.due_date_text}")
+    return f" *({'; '.join(parts)})*" if parts else ""
+
+
+def _format_action_item_meta_txt(item) -> str:
+    assignee = item.assignee.name if item.assignee else item.assignee_label
+    parts: list[str] = []
+    if assignee:
+        parts.append(assignee)
+    if getattr(item, "due_date_text", None):
+        status = getattr(item, "due_date_status", None)
+        parsed = getattr(item, "due_date", None)
+        if parsed:
+            parts.append(f"Due: {item.due_date_text} [{parsed}]")
+        elif status in {"tentative", "unresolved"}:
+            parts.append(f"Due: {item.due_date_text} [{status}]")
+        else:
+            parts.append(f"Due: {item.due_date_text}")
+    return f" ({'; '.join(parts)})" if parts else ""
+
+
 def export_meeting_markdown(meeting: Meeting) -> str:
     """Render a meeting, its notes, action items, and transcript as Markdown."""
     participants = ", ".join(p.name for p in meeting.participants) or "None"
     topics = ", ".join(display_topic(t.label) for t in meeting.topics) or "None"
     started_str = meeting.started_at.strftime("%Y-%m-%d %H:%M UTC")
+    host = next((p.name for p in meeting.participants if p.role == "host"), None) or "Unknown"
+    created_by = meeting.owner.name if meeting.owner else "Unknown"
 
     lines: list[str] = [
         f"# {meeting.title}",
@@ -34,6 +70,8 @@ def export_meeting_markdown(meeting: Meeting) -> str:
         f"- **Date:** {started_str}",
         f"- **Duration:** {format_duration_seconds(meeting.duration_seconds)}",
         f"- **Channel:** {meeting.channel.name}",
+        f"- **Created by:** {created_by}",
+        f"- **Host:** {host}",
         f"- **Participants:** {participants}",
         f"- **Topics:** {topics}",
         "",
@@ -70,9 +108,7 @@ def export_meeting_markdown(meeting: Meeting) -> str:
     if meeting.action_items:
         for item in meeting.action_items:
             mark = "x" if item.completed else " "
-            assignee = item.assignee.name if item.assignee else item.assignee_label
-            suffix = f" *(Assignee: {assignee})*" if assignee else ""
-            lines.append(f"- [{mark}] {item.text}{suffix}")
+            lines.append(f"- [{mark}] {item.text}{_format_action_item_meta(item)}")
     else:
         lines.append("- No action items.")
     lines.append("")
@@ -92,6 +128,8 @@ def export_meeting_text(meeting: Meeting) -> str:
     participants = ", ".join(p.name for p in meeting.participants) or "None"
     topics = ", ".join(display_topic(t.label) for t in meeting.topics) or "None"
     started_str = meeting.started_at.strftime("%Y-%m-%d %H:%M UTC")
+    host = next((p.name for p in meeting.participants if p.role == "host"), None) or "Unknown"
+    created_by = meeting.owner.name if meeting.owner else "Unknown"
 
     lines: list[str] = [
         meeting.title,
@@ -99,6 +137,8 @@ def export_meeting_text(meeting: Meeting) -> str:
         f"Date: {started_str}",
         f"Duration: {format_duration_seconds(meeting.duration_seconds)}",
         f"Channel: {meeting.channel.name}",
+        f"Created by: {created_by}",
+        f"Host: {host}",
         f"Participants: {participants}",
         f"Topics: {topics}",
         "",
@@ -125,9 +165,7 @@ def export_meeting_text(meeting: Meeting) -> str:
     if meeting.action_items:
         for item in meeting.action_items:
             mark = "[DONE]" if item.completed else "[OPEN]"
-            assignee = item.assignee.name if item.assignee else item.assignee_label
-            suffix = f" ({assignee})" if assignee else ""
-            lines.append(f"{mark} {item.text}{suffix}")
+            lines.append(f"{mark} {item.text}{_format_action_item_meta_txt(item)}")
     else:
         lines.append("No action items.")
     lines.append("")
